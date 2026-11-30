@@ -16,6 +16,7 @@
 //     contenedor,           // HTMLElement obligatorio
 //     partida,              // estado de CenizaAventuraNucleo (crearPartida o deserializar)
 //     onGuardar(partida),   // al encender una fogata y tras cada cambio; siempre con sala = última fogata
+//     onSala(salaId),       // opcional: al cruzar una puerta, con la sala nueva (no guarda nada)
 //     onFase3D(partida),    // al entrar en la fase 3D, antes de arrancar Ceniza3D
 //     onVictoria(partida),  // al derrotar al Coloso final
 //     onSalir(),            // al elegir Salir en el menú de pausa
@@ -1262,6 +1263,7 @@
       partida = res.partida;
       cargarSala(partida.sala, previa);
       mostrar("Entras en la sala «" + escena.sala.nombre + "».");
+      if (typeof op.onSala === "function") op.onSala(partida.sala);
       alEntrarSala();
       return { ok: true, sala: partida.sala };
     }

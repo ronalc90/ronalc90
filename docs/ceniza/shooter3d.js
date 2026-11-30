@@ -1908,8 +1908,14 @@
         return;
       }
       if (c.indexOf("Arrow") === 0) prevenir(ev);
-      if (pausado || terminado) return;
-      // Espacio solo se anula cuando el juego lo usa: en pausa o en la pantalla de inicio deja actuar a los botones.
+      if (pausado || terminado) {
+        // En pausa, al empezar o al terminar, Espacio activa el botón enfocado. Fuera de un control no debe
+        // desplazar la página, así que ahí sí se anula.
+        const t = ev && ev.target;
+        const enControl = !!(t && typeof t.closest === "function" && t.closest("button,a,input,textarea,select"));
+        if (TECLAS_QUE_NO_DESPLAZAN.indexOf(c) >= 0 && !enControl) prevenir(ev);
+        return;
+      }
       if (TECLAS_QUE_NO_DESPLAZAN.indexOf(c) >= 0) prevenir(ev);
       teclas[c] = true;
       if (TECLAS_ARMA[c]) cambiarArma(TECLAS_ARMA[c]);

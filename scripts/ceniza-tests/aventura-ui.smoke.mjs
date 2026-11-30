@@ -162,7 +162,7 @@ function montarEn(contexto, extra = {}) {
   if (extra.usos) Object.assign(partida.usos, extra.usos);
   if (extra.armas) partida.armas = extra.armas.slice();
   if (extra.vida !== undefined) partida.vida = extra.vida;
-  const registro = { onGuardar: 0, onFase3D: 0, onVictoria: 0, onSalir: 0, guardados: [] };
+  const registro = { onGuardar: 0, onFase3D: 0, onVictoria: 0, onSalir: 0, guardados: [], salas: [] };
   const control = contexto.CenizaAventuraUI.montar({
     contenedor,
     partida,
@@ -170,6 +170,7 @@ function montarEn(contexto, extra = {}) {
       registro.onGuardar += 1;
       registro.guardados.push(p);
     },
+    onSala: (salaId) => { registro.salas.push(salaId); },
     onFase3D: () => { registro.onFase3D += 1; },
     onVictoria: () => { registro.onVictoria += 1; },
     onSalir: () => { registro.onSalir += 1; },
@@ -278,6 +279,16 @@ test("entrarSala a una sala no alcanzable devuelve error", () => {
   // Z2.1 existe, pero no hay puerta desde Z1.1 hacia ella: también debe fallar.
   const lejana = contexto.CENIZA_TEST.entrarSala("Z2.1");
   assert.equal(lejana.ok, false);
+  control.destruir();
+});
+
+test("onSala avisa de la sala nueva al cruzar una puerta, y no avisa si el cruce falla", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const { control, registro } = montarEn(contexto);
+  assert.equal(contexto.CENIZA_TEST.entrarSala("Z9.9").ok, false);
+  assert.deepEqual(registro.salas, [], "un cruce fallido no avisa");
+  assert.equal(contexto.CENIZA_TEST.entrarSala("Z1.2").ok, true);
+  assert.deepEqual(registro.salas, ["Z1.2"], "avisa una vez con la sala nueva");
   control.destruir();
 });
 

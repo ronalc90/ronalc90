@@ -2405,6 +2405,8 @@ function abrirAventura() {
       contenedor: avPantalla,
       partida,
       onGuardar: (p) => { avGuardar(p); avPrecargarSiCorresponde(p.faseActual, avSalaActual(p)); },
+      // Al cruzar una puerta: si la sala nueva es de la zona 4, la fase 3D empieza a descargarse.
+      onSala: (salaId) => { avPrecargarSiCorresponde(null, salaId); },
       onFase3D: () => { cargarFase3D(); },
       onVictoria: avAlGanar,
       onSalir: cerrarAventura,
