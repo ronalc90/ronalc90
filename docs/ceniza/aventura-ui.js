@@ -14,8 +14,11 @@
 // Uso:
 //   const control = CenizaAventuraUI.montar({
 //     contenedor,           // HTMLElement obligatorio
-//     partida,              // estado de CenizaAventuraNucleo (crearPartida o deserializar)
-//     onGuardar(partida),   // al encender una fogata y tras cada cambio; siempre con sala = última fogata
+//     partida,              // estado de CenizaAventuraNucleo (crearPartida o deserializar). Una partida en
+//                           // «victoria» abre el cuadro final (si falta), el resumen y onVictoria: es el registro
+//                           // pendiente de una victoria recargada durante la caída del Coloso
+//     onGuardar(partida),   // al encender una fogata (E), tras cada cambio de progreso, al vencer a un jefe, al
+//                           // entrar en la fase 3D y en cada sector 3D; siempre con sala = última fogata
 //     onSala(salaId),       // opcional: al cruzar una puerta, con la sala nueva (no guarda nada)
 //     onFase3D(partida),    // al entrar en la fase 3D, antes de arrancar Ceniza3D
 //     onVictoria(partida),  // al derrotar al Coloso final
@@ -25,9 +28,11 @@
 //
 // Controles: A/D o flechas para moverse, W o espacio para saltar, J para atacar con el arma
 // activa, K para esquivar, 1 a 4 para cambiar de arma (hoja, arco, martillo, lanza; las no
-// compradas están bloqueadas), E para interactuar (cofre, puerta, fogata, secreto), Escape o P
-// para pausa. Los botones táctiles solo aparecen en pantallas táctiles. En táctil, la leyenda de
-// controles usa los nombres de esos botones (LEYENDA_TACTIL).
+// compradas están bloqueadas), E para interactuar (cofre, puerta, fogata, secreto), Q para usar una
+// curación, R para lanzar una bomba, Escape o P para pausa. Salto, ataque y esquiva tienen búfer de
+// entrada (salto 0,12 s, coyote 0,10 s, ataque y esquiva 0,15 s; FISICA). Los botones táctiles solo
+// aparecen en pantallas táctiles. En táctil, la leyenda de controles usa los nombres de esos botones
+// (LEYENDA_TACTIL).
 //
 // Historia: docs/ceniza/historia.js (CenizaHistoria) se carga antes de este archivo. Los momentos
 // (despertar, zona, jefe, fogata, fase 3D y final) abren un cuadro de diálogo que pausa la aventura;
@@ -40,10 +45,17 @@
 // fogata, acercarse a un cofre sin abrir y tener un enemigo cerca. Salen en su propia línea, no en el
 // aviso del HUD. Son de interfaz: no cambian la lógica de la partida.
 //
-// Gancho de pruebas: globalThis.CENIZA_TEST solo existe si la URL contiene "prueba=1".
+// Gancho de pruebas: globalThis.CENIZA_TEST solo existe si el parámetro de URL prueba vale "1" (?prueba=1).
 // Expone estado(), avanzar(segundos), entrarSala(salaId), matarEnemigosDeSala(), vencerJefe(jefeId),
-// enemigos(), secretosDisponibles() y cooldownArma() (solo lectura), y colocar(x, y) (mueve al viajero; solo prueba).
-// estado() incluye ayudas (ids vistos) y pista (texto de la pista visible, o "").
+// enemigos(), secretosDisponibles() y cooldownArma() (solo lectura), colocar(x, y) (mueve al viajero) y
+// preparar(datos) (PV del jefe, posición de un enemigo, un proyectil, consumibles; ver prepararPrueba).
+// estado() incluye ayudas (ids vistos), pista (texto de la pista visible, o ""), usos, consumibles,
+// sector3d, sectores3d, tiempoJugado, esperaFinal (s que faltan para cerrar la fase 3D tras la caída o la victoria,
+// o null) y resumen (datos del resumen de la victoria mientras se muestra, o null).
+//
+// Final de la fase 3D (D17): tras caer o vencer al Coloso, la fase 3D sigue a la vista 4,5 s (con su panel) antes de
+// volver a la fogata o de abrir el cuadro final. Tras el final, un resumen (tiempo, bajas, armas favoritas, XP y nivel)
+// con Epílogo y Volver al título (onSalir). En la pausa, «Volver a la fase 3D» si la partida está en ella.
 //
 // Pausa y medición: la pausa (Escape o P) no avanza el tiempo de simulación. El tiempo se
 // cuenta en fotogramas fijos de 1/60 s, así que avanzar(segundos) es determinista con la misma semilla.
@@ -94,7 +106,10 @@
   const FISICA = Object.freeze({
     gravedad: 2000,         // px/s²
     caidaMax: 1400,         // px/s
-    saltoV: 680,            // velocidad inicial del salto: altura ≈ 116 px
+    // Velocidad inicial del salto. Con gravedad 2000 y pasos de 1/60 s la altura real es ≈ 116,7 px (la fórmula
+    // continua v²/2g da 122,5 px, pero el paso discreto pierde unos 6). Con 680 era de 110,0 px y las plataformas
+    // a 110 px quedaban con margen 0 (B05, B06): mundo.test.mjs comprueba el alcance con esta física.
+    saltoV: 700,
     caidaGolpeV: 1100,      // caída del martillo en el aire
     andar: 220,             // px/s, antes de multiplicar por la velocidad del personaje
     esquivaV: 640,          // px/s durante la esquiva
@@ -107,6 +122,14 @@
     muerteT: 1.5,           // pantalla de caída antes de volver a la fogata
     avisoT: 3,              // permanencia de un mensaje en el HUD
     comboT: 0.6,            // ventana para encadenar golpes de la hoja
+    // Búfer de entrada (decisión 5 del dueño, CTL-09): los mismos valores que la arena (docs/index.html).
+    bufSaltoT: 0.12,        // un salto pulsado hasta 0,12 s antes de aterrizar sale al aterrizar
+    coyoteT: 0.10,          // tras dejar de pisar una plataforma sin saltar, aún se puede saltar 0,10 s
+    bufAccionT: 0.15,       // ataque y esquiva pulsados durante el enfriamiento esperan 0,15 s
+    entradaInvT: 0.5,       // invulnerabilidad al entrar en una sala (AV-14)
+    // Final de un intento 3D (D17, decisión 11 del dueño): la caída del Coloso o la del viajero se ven (con el panel
+    // «Coloso derrotado» o «Has caído» de la fase 3D: tiempo, XP y bajas) antes del cuadro final o de volver a la fogata.
+    finalVistaT: 4.5,
   });
 
   // Ayudas de la interfaz (cuadro de controles y pistas): tiempos y distancias de la interfaz, no del juego.
@@ -124,6 +147,17 @@
   const ARMAS_COMPRABLES = Object.freeze(Object.keys(N.COSTO_ARMA));   // las del costo de la fogata; la hoja viene con el viajero
   const TECLA_ARMA = Object.freeze({ "1": "hoja", "2": "arco", "3": "martillo", "4": "lanza" });
   const NOMBRE_ARMA = Object.freeze({ hoja: "Hoja", arco: "Arco", martillo: "Martillo", lanza: "Lanza" });
+  // Armas de la fase 3D, para el resumen de la victoria (arma favorita: la del resumen de Ceniza3D con más bajas).
+  const ARMAS_3D = Object.freeze(["rifle", "escopeta", "plasma"]);
+  const NOMBRE_ARMA_3D = Object.freeze({ rifle: "Rifle", escopeta: "Escopeta", plasma: "Plasma" });
+  // Aviso al volver a la fogata tras caer en la fase 3D: dice dónde está el botón para volver (D17).
+  const AVISO_CAIDA_3D = "Caíste en la fase 3D: vuelves a la última fogata. «Volver a la fase 3D» está en la fogata y en la pausa.";
+  // Aviso del panel «Has caído» de la fase 3D: su XP es la de todo el intento, pero solo se conserva la de los
+  // sectores superados (FL-10, AV-13).
+  const AVISO_XP_CAIDA_3D = "La XP del sector a medias se pierde: solo se conserva la de los sectores superados.";
+  // Aviso fijo al reabrir una partida guardada en la fase 3D (autoguardado de DEC-8): aparece en 2D en la última
+  // fogata y tiene que saber cómo volver. Se queda hasta el siguiente aviso o hasta entrar en la 3D.
+  const AVISO_FASE_3D = "Tu partida sigue en la fase 3D: «Volver a la fase 3D» está en la fogata y en la pausa.";
   // Adjetivo de «bloqueada» por arma: concuerda con el nombre (Arco y Martillo masculinos, Hoja y Lanza femeninos).
   const BLOQUEADA = Object.freeze({ hoja: "bloqueada", arco: "bloqueado", martillo: "bloqueado", lanza: "bloqueada" });
   // Forma femenina de cada rareza para «pieza X de ranura» (pieza es femenino).
@@ -143,6 +177,8 @@
     ["K", "Esquivar. No recibes daño mientras dura el movimiento."],
     ["1 a 4", "Cambiar de arma: 1 Hoja, 2 Arco, 3 Martillo, 4 Lanza. Las que no has comprado están bloqueadas: se compran en una fogata."],
     ["E", "Interactuar: abrir cofres, cruzar puertas, encender fogatas y recoger secretos."],
+    ["Q", "Usar una curación: recupera el 40 % de la vida."],
+    ["R", "Lanzar una bomba: daña a los enemigos cercanos."],
     ["Escape o P", "Pausa."],
   ]);
   const LEYENDA_TACTIL = Object.freeze([
@@ -152,6 +188,8 @@
     ["Esquivar", "Esquivar. No recibes daño mientras dura el movimiento."],
     ["Arma", "Pasa a la siguiente arma comprada. También puedes tocar 1 a 4 en la barra."],
     ["E", "Interactuar: abrir cofres, cruzar puertas, encender fogatas y recoger secretos."],
+    ["Curar", "Usar una curación: recupera el 40 % de la vida."],
+    ["Bomba", "Lanzar una bomba: daña a los enemigos cercanos."],
     ["||", "Pausa."],
   ]);
 
@@ -216,7 +254,8 @@
     jefes: Object.freeze({
       "guardian-duna": Object.freeze({ vida: 420, dano: 16, ataques: Object.freeze(["onda", "embestida", "disparos"]) }),
       "centinela-cristal": Object.freeze({ vida: 520, dano: 16, ataques: Object.freeze(["disparos", "embestida", "salto"]) }),
-      forjador: Object.freeze({ vida: 640, dano: 18, ataques: Object.freeze(["onda", "salto", "disparos"]) }),
+      // saltoDirigido (B08): sin embestida, el Forjador no se movía de x = 480; su salto cae en la x del viajero.
+      forjador: Object.freeze({ vida: 640, dano: 18, ataques: Object.freeze(["onda", "salto", "disparos"]), saltoDirigido: true }),
       "guardian-chatarra": Object.freeze({ vida: 760, dano: 18, ataques: Object.freeze(["embestida", "salto", "onda", "disparos"]) }),
     }),
     fasesJefe: Object.freeze([0.66, 0.33]),        // fracción de PV a la que empieza la fase 2 y la 3
@@ -243,6 +282,15 @@
   const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
   const clonar = (x) => JSON.parse(JSON.stringify(x));
   const redondear2 = (v) => Math.round(v * 100) / 100;
+  // Segundos enteros como «1 h 02 min 05 s», «12 min 05 s» o «45 s».
+  function formatoTiempo(segundos) {
+    const t = Math.max(0, Math.floor(Number(segundos) || 0));
+    const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sg = t % 60;
+    const dos = (n) => String(n).padStart(2, "0");
+    if (h > 0) return h + " h " + dos(m) + " min " + dos(sg) + " s";
+    if (m > 0) return m + " min " + dos(sg) + " s";
+    return sg + " s";
+  }
   const signo = (v) => (v < 0 ? -1 : 1);
 
   // Caja alineada con los ejes a partir del centro en x y de los pies en y.
@@ -250,7 +298,7 @@
   const solapa = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
   const distancia = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 
-  // Generador determinista (mulberry32). Solo lo usa abrirCofre, así una semilla reproduce la partida.
+  // Generador determinista (mulberry32) de las tiradas de cofres y secretos: una semilla reproduce la partida.
   function crearRng(semilla) {
     let s = (Number(semilla) >>> 0) || 0x9e3779b9;
     return function rng() {
@@ -263,7 +311,7 @@
   }
 
   // Semilla de un generador auxiliar: la de la partida mezclada con un texto (FNV-1a de 32 bits).
-  // Cada secreto tiene su propia tirada y se repite con la misma semilla.
+  // Cada secreto y cada cofre tiene su propia tirada y se repite con la misma semilla (AV-15).
   function derivarSemilla(semilla, texto) {
     let h = (Number(semilla) >>> 0) ^ 2166136261;
     for (let i = 0; i < texto.length; i++) h = Math.imul(h ^ texto.charCodeAt(i), 16777619);
@@ -335,11 +383,20 @@
     return rutas.map((ruta) => ({ titulo, texto: CH.texto(ruta, datos) }));
   }
 
-  // Pruebas: true solo si la URL contiene la cadena prueba=1.
+  // Pruebas (DEC-7, P1-#97): true solo si el parámetro «prueba» de la URL vale exactamente "1" (?prueba=1, también
+  // junto a otros parámetros). ?noprueba=10, ?prueba=10 o #prueba=1 no lo activan. Igual que shooter3d.js y que
+  // window.__ceniza en docs/index.html.
   function pruebaActiva() {
     try {
       const href = globalThis.location && globalThis.location.href;
-      return typeof href === "string" && href.includes("prueba=1");
+      if (typeof href !== "string") return false;
+      const q = href.indexOf("?");
+      if (q < 0) return false;
+      const almohadilla = href.indexOf("#", q);
+      const consulta = href.slice(q + 1, almohadilla < 0 ? href.length : almohadilla);
+      const Params = globalThis.URLSearchParams;
+      if (typeof Params === "function") return new Params(consulta).get("prueba") === "1";
+      return consulta.split("&").indexOf("prueba=1") >= 0;
     } catch (e) {
       return false;
     }
@@ -444,6 +501,8 @@
       vidaMax: cal.vida,
       dano: cal.dano,
       ataques: cal.ataques,
+      saltoDirigido: cal.saltoDirigido === true,
+      saltoVx: 0,           // px/s horizontales durante un salto dirigido
       indice: 0,            // próximo ataque de la lista (rota en orden)
       fase: 1,
       dir: -1,
@@ -497,6 +556,14 @@
     } else if (j.ataque === "salto") {
       j.enAire = true;
       j.vy = -CALIBRACION.saltoV * vel;
+      // Salto dirigido: cae en la x que tenía el viajero al despegar (dentro de la sala). Tiempo de vuelo del
+      // salto parabólico: 2·v0/g.
+      j.saltoVx = 0;
+      if (j.saltoDirigido) {
+        const destino = clamp(viajero.x, 60, W - 60);
+        const vuelo = (2 * CALIBRACION.saltoV * vel) / FISICA.gravedad;
+        j.saltoVx = (destino - j.x) / vuelo;
+      }
     }
   }
 
@@ -521,10 +588,12 @@
     if (j.enAire) {
       j.vy += FISICA.gravedad * dt;
       j.y += j.vy * dt;
+      if (j.saltoVx !== 0) j.x = clamp(j.x + j.saltoVx * dt, 60, W - 60);
       if (j.y >= SUELO) {
         j.y = SUELO;
         j.vy = 0;
         j.enAire = false;
+        j.saltoVx = 0;
         if (Math.abs(viajero.x - j.x) <= CALIBRACION.saltoRadio && viajero.enSuelo) {
           eventos.push({ tipo: "dano", cantidad: CALIBRACION.saltoDano, origenX: j.x });
         }
@@ -563,13 +632,15 @@
 
   // ----------------------------------------------------------------- proyectiles
   // Avanza proyectiles (del viajero y de los enemigos) y descarta los que caducan o salen de la sala.
+  // Un proyectil con xMin y xMax (ondas del martillo) desaparece al salir de su superficie.
   function avanzarProyectiles(lista, dt) {
     for (const p of lista) {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.vida -= dt;
     }
-    return lista.filter((p) => p.vida > 0 && p.x > -80 && p.x < W + 80 && p.y > -80 && p.y < H + 80);
+    return lista.filter((p) => p.vida > 0 && p.x > -80 && p.x < W + 80 && p.y > -80 && p.y < H + 80 &&
+      (p.xMin === undefined || (p.x >= p.xMin && p.x <= p.xMax)));
   }
 
   // Caja de un proyectil: x e y son su centro.
@@ -622,34 +693,127 @@
     }
   }
 
-  function dibujarFogata(ctx, f, encendida, tiempo) {
-    rectangulo(ctx, f.x - 16, f.y - 8, 32, 8, COLOR.piedraClara);
-    const alto = 26 + 4 * Math.sin(tiempo * 9 + f.x);
-    ctx.fillStyle = COLOR.acento;
+  // Fogata (decisión 2 del dueño): leños cruzados con veta, llama en tres capas (puntas rojas, cuerpo naranja y
+  // núcleo claro) que ondula con el tiempo, chispas que suben y se apagan y brillo en el suelo. Apagada (no es la
+  // última fogata encendida): leños, brasas que laten y un hilo de humo, sin llama. Solo dibujo: las chispas salen de
+  // una semilla propia de cada fogata (su posición), no de Math.random ni de los generadores de la partida.
+  const FOGATA = Object.freeze({
+    nucleo: "#fff0d0", cuerpo: "#e06b2d", puntas: "#b3262b", chispa: "#ffcf8a", brasa: "#ff7a3c",
+    lena: "#5a3a26", veta: "#2f1d12", corte: "#8a6446", humo: "#b9b2a6", chispas: 8,
+  });
+
+  // Número en [0, 1) a partir de la semilla de la fogata y un índice (hash entero; mismo valor en cada fotograma).
+  function azarFogata(semilla, i) {
+    let h = Math.imul((semilla ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0, 0x85ebca6b);
+    h ^= h >>> 13;
+    h = Math.imul(h, 0xc2b2ae35);
+    h ^= h >>> 16;
+    return (h >>> 0) / 4294967296;
+  }
+
+  // Lengua de fuego: dos curvas cuadráticas desde la base hasta la punta, que se mece `vaiven` px.
+  function lenguaFuego(ctx, cx, base, ancho, alto, vaiven, color) {
+    ctx.fillStyle = color;
     ctx.beginPath();
-    ctx.moveTo(f.x - 13, f.y - 8);
-    ctx.lineTo(f.x, f.y - 8 - alto);
-    ctx.lineTo(f.x + 13, f.y - 8);
+    ctx.moveTo(cx - ancho / 2, base);
+    ctx.quadraticCurveTo(cx - ancho * 0.6 + vaiven * 0.4, base - alto * 0.55, cx + vaiven, base - alto);
+    ctx.quadraticCurveTo(cx + ancho * 0.6 + vaiven * 0.4, base - alto * 0.55, cx + ancho / 2, base);
     ctx.closePath();
     ctx.fill();
-    if (encendida) {
-      ctx.fillStyle = COLOR.ambar;
+  }
+
+  function dibujarLenos(ctx, x, base) {
+    for (const giro of [-0.44, 0.44]) {   // ±25°
+      ctx.save();
+      ctx.translate(x, base - 6);
+      ctx.rotate(giro);
+      ctx.fillStyle = FOGATA.lena;
+      ctx.fillRect(-24, -4.5, 48, 9);
+      ctx.strokeStyle = FOGATA.veta;
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(f.x - 6, f.y - 8);
-      ctx.lineTo(f.x, f.y - 8 - alto * 0.6);
-      ctx.lineTo(f.x + 6, f.y - 8);
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(-20, -1.5);
+      ctx.lineTo(12, -1.5);
+      ctx.moveTo(-10, 1.8);
+      ctx.lineTo(20, 1.8);
+      ctx.stroke();
+      ctx.fillStyle = FOGATA.corte;
+      ctx.fillRect(giro < 0 ? -24 : 20, -4.5, 4, 9);
+      ctx.restore();
     }
   }
 
-  function dibujarCofre(ctx, c, abierto) {
+  function dibujarFogata(ctx, f, encendida, tiempo) {
+    const x = f.x;
+    const base = f.y;
+    const semilla = (Math.round(x) * 73856093) ^ (Math.round(base) * 19349663);
+    // Piedras del borde.
+    rectangulo(ctx, x - 24, base - 4, 48, 4, COLOR.piedraClara);
+    if (!encendida) {
+      dibujarLenos(ctx, x, base);
+      // Brasas que laten.
+      for (let i = 0; i < 4; i++) {
+        const latido = 0.45 + 0.35 * Math.sin(tiempo * 2.6 + i * 1.7);
+        ctx.globalAlpha = latido;
+        ctx.fillStyle = i % 2 ? FOGATA.puntas : FOGATA.brasa;
+        ctx.beginPath();
+        ctx.arc(x - 9 + i * 6, base - 6 + (i % 2) * 2, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Hilo de humo.
+      ctx.globalAlpha = 0.35;
+      ctx.strokeStyle = FOGATA.humo;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      const meneo = Math.sin(tiempo * 1.3) * 5;
+      ctx.moveTo(x, base - 10);
+      ctx.quadraticCurveTo(x + 8 + meneo, base - 28, x - 2, base - 44);
+      ctx.quadraticCurveTo(x - 10 - meneo, base - 58, x + 3, base - 72);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      return;
+    }
+    // Brillo en el suelo: dos elipses con transparencia (sin degradados, que cuestan cada fotograma).
+    const pulso = 0.85 + 0.15 * Math.sin(tiempo * 5.3);
+    for (const [rx, a] of [[70, 0.1], [44, 0.16]]) {
+      ctx.globalAlpha = a * pulso;
+      ctx.fillStyle = COLOR.ambar;
+      ctx.beginPath();
+      ctx.ellipse(x, base, rx, rx * 0.22, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    dibujarLenos(ctx, x, base);
+    // Llama: puntas rojas (tres lenguas), cuerpo naranja y núcleo claro.
+    const piso = base - 11;
+    const ola = (v, fase) => Math.sin(tiempo * v + fase + semilla % 7);
+    lenguaFuego(ctx, x - 8, piso, 16, 30 + 5 * ola(8.1, 0.4), 4 * ola(5.2, 1), FOGATA.puntas);
+    lenguaFuego(ctx, x + 8, piso, 16, 28 + 5 * ola(7.3, 2.1), 4 * ola(4.7, 3), FOGATA.puntas);
+    lenguaFuego(ctx, x, piso, 22, 44 + 6 * ola(6.7, 0), 5 * ola(4.1, 0.7), FOGATA.puntas);
+    lenguaFuego(ctx, x, piso, 18, 34 + 5 * ola(9.2, 1.3), 4 * ola(5.9, 2.2), FOGATA.cuerpo);
+    lenguaFuego(ctx, x, piso, 9, 18 + 3 * ola(11.4, 0.9), 2 * ola(7.7, 1.8), FOGATA.nucleo);
+    // Chispas: cada una sube con su periodo y su fase y se apaga al llegar arriba.
+    ctx.fillStyle = FOGATA.chispa;
+    for (let i = 0; i < FOGATA.chispas; i++) {
+      const periodo = 1.1 + 0.7 * azarFogata(semilla, i * 3);
+      const t = (((tiempo + periodo * azarFogata(semilla, i * 3 + 1)) % periodo) + periodo) % periodo / periodo;
+      const deriva = (azarFogata(semilla, i * 3 + 2) - 0.5) * 18;
+      ctx.globalAlpha = Math.max(0, 1 - t);
+      ctx.beginPath();
+      ctx.arc(x + deriva * (0.3 + t) + Math.sin(tiempo * 3 + i) * 3 * t, piso - 18 - t * 64, 1.6 * (1 - t * 0.5), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Un cofre sellado (de jefe, con el jefe vivo: AV-02) se dibuja apagado y sin cerradura.
+  function dibujarCofre(ctx, c, abierto, sellado) {
     const color = abierto
       ? COLOR.cofreAbierto
-      : c.tipo === "jefe" ? COLOR.ambar : c.tipo === "raro" ? COLOR.cristal : COLOR.cofre;
+      : sellado ? COLOR.piedra : c.tipo === "jefe" ? COLOR.ambar : c.tipo === "raro" ? COLOR.cristal : COLOR.cofre;
     rectangulo(ctx, c.x - 20, c.y - 28, 40, 28, color);
     rectangulo(ctx, c.x - 20, c.y - 28, 40, 4, COLOR.piedraClara);
-    if (!abierto) rectangulo(ctx, c.x - 3, c.y - 16, 6, 6, COLOR.texto);
+    if (!abierto && !sellado) rectangulo(ctx, c.x - 3, c.y - 16, 6, 6, COLOR.texto);
   }
 
   function dibujarEnemigo(ctx, e) {
@@ -699,8 +863,11 @@
     rectangulo(ctx, p.x - p.ancho / 2, p.y - p.alto / 2, p.ancho, p.alto, color);
   }
 
-  function dibujarViajero(ctx, v, tiempo) {
-    if (v.invT > 0 && Math.floor(tiempo * 20) % 2 === 0) return;
+  // Parpadea mientras es invulnerable, pero solo con el reloj en marcha (parpadea = modo "juego"): con el tiempo
+  // congelado (historia, ayuda, pausa, fogata…) el parpadeo se quedaba fijo y el viajero desaparecía durante todo el
+  // cuadro, por ejemplo en el despertar, que empieza con la invulnerabilidad de entrada (AV-14) y tiempo 0.
+  function dibujarViajero(ctx, v, tiempo, parpadea = true) {
+    if (parpadea && v.invT > 0 && Math.floor(tiempo * 20) % 2 === 0) return;
     const x0 = v.x - VIAJERO.ancho / 2;
     const y0 = v.y - VIAJERO.alto;
     rectangulo(ctx, x0, y0, VIAJERO.ancho, VIAJERO.alto, v.esquivaT > 0 ? COLOR.suave : COLOR.texto);
@@ -744,7 +911,8 @@
     dibujarPlataformas(ctx, vista.sala);
     dibujarPuertas(ctx, vista.sala, vista.puertaBloqueada);
     vista.sala.cofres.forEach((c, i) => {
-      dibujarCofre(ctx, c, vista.cofreAbierto(vista.sala.id + "#" + i));
+      const id = vista.sala.id + "#" + i;
+      dibujarCofre(ctx, c, vista.cofreAbierto(id), Boolean(vista.cofreSellado && vista.cofreSellado(id)));
     });
     if (vista.sala.fogata) dibujarFogata(ctx, vista.sala.fogata, vista.ultimaFogata === vista.sala.id, vista.tiempo);
     for (const e of vista.enemigos) dibujarEnemigo(ctx, e);
@@ -752,7 +920,7 @@
     for (const p of vista.proyectiles) dibujarProyectil(ctx, p);
     for (const ef of vista.efectos) dibujarEfecto(ctx, ef);
     if (vista.secreto) dibujarSecreto(ctx, vista.secreto, vista.tiempo);
-    dibujarViajero(ctx, vista.viajero, vista.tiempo);
+    dibujarViajero(ctx, vista.viajero, vista.tiempo, vista.parpadea !== false);
     if (vista.jefe) dibujarBarraJefe(ctx, vista.jefe);
     if (vista.pista) texto(ctx, vista.pista.texto, vista.pista.x, vista.pista.y, COLOR.texto, 15);
     if (vista.muerte) {
@@ -770,7 +938,6 @@
   // contenedor3d(), refrescarPanel(). Montar los reemplaza por las funciones reales.
   function crearMotor(op, ui) {
     let partida = op.partida;
-    const rng = crearRng(partida.semilla);
     let modo = "juego";          // juego | pausa | fogata | cofre | muerte | tres_d | victoria | historia | ayuda
     let modoT = 0;               // s restantes en los modos cofre y muerte
     let tiempo = 0;              // s de simulación (no cuenta la pausa)
@@ -785,14 +952,21 @@
     let pistaVisible = null;     // pista contextual en su línea: { id, texto, t } (t, s restantes)
     let colaPistas = [];         // ids de pistas que esperan su turno, en orden
     let fogataAntes = false;     // el viajero estaba en la fogata en el fotograma anterior (llegar = entrar en ella)
-    const entrada = { izq: false, der: false, saltar: false, atacar: false, esquivar: false, interactuar: false, arma: null };
+    const entrada = {
+      izq: false, der: false, saltar: false, atacar: false, esquivar: false, interactuar: false, arma: null,
+      curar: false, bomba: false,   // consumibles: Q y R (AV-01)
+    };
+    let pausaPendiente = false;  // la ventana perdió el foco en el cofre o en la caída: se pausa al volver a juego (B13)
+    let espera = null;           // acción diferida con el reloj del bucle 2D: { t (s que faltan), accion } (D17)
+    let datosResumen = null;     // resumen de la partida ganada (G5-07), mientras se muestra
 
     // Modos en los que la simulación no avanza: pausa, fogata, fase 3D, victoria, cuadro de historia y de controles.
     const MODOS_CONGELADOS = Object.freeze(["pausa", "fogata", "tres_d", "victoria", "historia", "ayuda"]);
     const modoCongelado = () => MODOS_CONGELADOS.includes(modo);
 
-    function mostrar(texto, esError) {
-      aviso = { texto, t: FISICA.avisoT, error: Boolean(esError) };
+    // `duracion` (s) es opcional: por defecto FISICA.avisoT; Infinity deja el aviso fijo hasta el siguiente.
+    function mostrar(texto, esError, duracion) {
+      aviso = { texto, t: duracion === undefined ? FISICA.avisoT : duracion, error: Boolean(esError) };
       ui.hud();
     }
 
@@ -817,6 +991,8 @@
     }
 
     // Coloca al viajero junto a la puerta de regreso, o en la fogata si no hay puerta de origen.
+    // Entra con FISICA.entradaInvT de invulnerabilidad (AV-14): un enemigo junto a la puerta no golpea en el
+    // primer fotograma. caida es el arma que inició la caída del martillo (null si no cae).
     function colocarViajero(sala, desdeSalaId) {
       let x = sala.fogata ? sala.fogata.x : 96;
       const puerta = desdeSalaId ? sala.puertas.find((d) => d.destino === desdeSalaId) : null;
@@ -824,8 +1000,9 @@
       const base = viajero || { arma: "hoja", mirando: 1, combo: 0, comboT: 0 };
       viajero = Object.assign(base, {
         x, y: SUELO, vx: 0, vy: 0, enSuelo: true,
-        invT: 0, esquivaT: 0, esquivaCd: 0, esquivaDir: 1,
-        empujeT: 0, empujeVx: 0, caida: false, armaCd: 0,
+        invT: FISICA.entradaInvT, esquivaT: 0, esquivaCd: 0, esquivaDir: 1,
+        empujeT: 0, empujeVx: 0, caida: null, armaCd: 0,
+        bufSalto: 0, bufAtaque: 0, bufEsquiva: 0, coyoteT: 0,
       });
     }
 
@@ -853,8 +1030,10 @@
 
     // Un fotograma de movimiento: andar, esquiva, empuje, gravedad y aterrizaje en plataformas.
     // Las plataformas son de una sola cara: se aterriza al caer sobre ellas.
+    // Coyote (CTL-09): si deja de pisar sin haber saltado, aún puede saltar durante FISICA.coyoteT.
     function fisicaViajero(dirX, st) {
       const v = viajero;
+      const pisabaAntes = v.enSuelo;
       if (v.esquivaT > 0) {
         v.x += v.esquivaDir * FISICA.esquivaV * PASO;
         v.esquivaT -= PASO;
@@ -883,8 +1062,20 @@
             v.enSuelo = true;
           }
         }
+        // + PASO: se arma al final de este fotograma y tickTimers lo descuenta antes de procesarEntrada en el
+        // siguiente; sin él durarían 5 fotogramas (83 ms) y no los 6 (0,10 s) de la decisión 5.
+        if (pisabaAntes && !v.enSuelo && v.vy >= 0) v.coyoteT = FISICA.coyoteT + PASO;
+        if (v.enSuelo) v.coyoteT = 0;
       }
       v.x = clamp(v.x, VIAJERO.xMin, VIAJERO.xMax);
+    }
+
+    // Plataforma que pisa el viajero (la de y igual a sus pies bajo su x), o null si está en el aire.
+    function plataformaBajo(v) {
+      for (const p of escena.sala.plataformas) {
+        if (Math.abs(p.y - v.y) <= 1 && pisa(p, v.x)) return p;
+      }
+      return null;
     }
 
     // ----------------------------------------------------------------- blancos y daño
@@ -925,15 +1116,38 @@
     }
 
     // Golpe de área centrado en (cx, cy): alcanza a los blancos a `radio` px en horizontal.
-    function golpeArea(cx, cy, radio, dano, eventos) {
+    // `arma` (opcional) es el arma del golpe; por defecto, la activa.
+    function golpeArea(cx, cy, radio, dano, eventos, arma) {
+      const a = arma === undefined ? viajero.arma : arma;
       for (const obj of blancosVivos()) {
-        if (Math.abs(obj.x - cx) <= radio && Math.abs(obj.y - cy) <= 60) herir(obj, dano, eventos, viajero.arma);
+        if (Math.abs(obj.x - cx) <= radio && Math.abs(obj.y - cy) <= 60) herir(obj, dano, eventos, a);
       }
     }
 
-    // Proyectil del viajero: guarda el arma que lo disparó (para ultimoGolpePor).
+    // Proyectil del viajero: guarda el arma que lo disparó (para ultimoGolpePor), salvo que p traiga la suya.
     function lanzar(p) {
       escena.proyectiles.push(Object.assign({ arma: viajero.arma }, p));
+    }
+
+    // Las dos ondas de suelo del martillo (golpe y caída), a la altura de los pies del viajero y solo sobre la
+    // superficie que pisa (B07): desde una plataforma no bajan a dañar a los enemigos del suelo.
+    // Las dos ondas de un golpe comparten la lista de golpeados: un blanco recibe como mucho una (con un jefe de
+    // 110 px junto al viajero recibía las dos y el martillo rendía el 118 % de la hoja; con una, el 93 %: DEC-4).
+    function ondasMartillo(dano, arma) {
+      const v = viajero;
+      const sup = plataformaBajo(v);
+      const xMin = sup ? sup.x : 0;
+      const xMax = sup ? sup.x + sup.w : W;
+      const golpeados = [];
+      for (const sentido of [-1, 1]) {
+        lanzar({
+          origen: "jugador", tipo: "suelo", x: v.x, y: v.y - ARMA.martillo.ondaAlto / 2,
+          vx: sentido * ARMA.martillo.ondaV, vy: 0,
+          ancho: ARMA.martillo.ondaAncho, alto: ARMA.martillo.ondaAlto,
+          dano, vida: ARMA.martillo.ondaVida, perfora: true, golpeados, cadena: 0,
+          xMin, xMax, arma,
+        });
+      }
     }
 
     const dmgDe = (mul) => (base) => Math.round(base * mul);
@@ -982,23 +1196,16 @@
 
       if (v.arma === "martillo") {
         if (!v.enSuelo) {
-          // Caída: el martillo cae en picado y golpea al aterrizar (impactoCaida).
-          v.caida = true;
+          // Caída: el martillo cae en picado y golpea al aterrizar (impactoCaida). v.caida guarda el arma que
+          // la inició (AV-11): cambiar de arma en el aire no cambia su maestría ni a quién cuentan las muertes.
+          v.caida = "martillo";
           v.vy = FISICA.caidaGolpeV;
           v.armaCd = ARMA.martillo.cadenciaCaida;
           return;
         }
         const radio = ARMA.martillo.radio * (1 + ARMA.martillo.aumentoRadio * m);
         golpeArea(v.x, v.y, radio, dmg(D.danoPorGolpe("martillo", m)), eventos);
-        const onda = dmg(D.danoGolpe(D.ARMAS.martillo.danoOnda, m));
-        for (const sentido of [-1, 1]) {
-          lanzar({
-            origen: "jugador", tipo: "suelo", x: v.x, y: SUELO - ARMA.martillo.ondaAlto / 2,
-            vx: sentido * ARMA.martillo.ondaV, vy: 0,
-            ancho: ARMA.martillo.ondaAncho, alto: ARMA.martillo.ondaAlto,
-            dano: onda, vida: ARMA.martillo.ondaVida, perfora: true, golpeados: [], cadena: 0,
-          });
-        }
+        ondasMartillo(dmg(D.danoGolpe(D.ARMAS.martillo.danoOnda, m)), "martillo");
         v.armaCd = D.ARMAS.martillo.cadencia;
         return;
       }
@@ -1015,23 +1222,16 @@
       v.armaCd = D.ARMAS.lanza.cadencia;
     }
 
-    // Caída del martillo: al aterrizar, golpe de área y dos ondas (docs 6.1).
+    // Caída del martillo: al aterrizar, golpe de área y dos ondas (docs 6.1), con el arma que la inició.
     function impactoCaida(eventos) {
       const v = viajero;
-      const m = maestriaDe(v.arma);
+      const arma = v.caida;
+      const m = maestriaDe(arma);
       const dmg = dmgDe(stats().multiplicadorDano);
-      golpeArea(v.x, v.y, ARMA.martillo.radioCaida, dmg(D.danoGolpe(D.ARMAS.martillo.danoCaida, m)), eventos);
-      const onda = dmg(D.danoGolpe(D.ARMAS.martillo.danoOndaCaida, m));
-      for (const sentido of [-1, 1]) {
-        lanzar({
-          origen: "jugador", tipo: "suelo", x: v.x, y: SUELO - ARMA.martillo.ondaAlto / 2,
-          vx: sentido * ARMA.martillo.ondaV, vy: 0,
-          ancho: ARMA.martillo.ondaAncho, alto: ARMA.martillo.ondaAlto,
-          dano: onda, vida: ARMA.martillo.ondaVida, perfora: true, golpeados: [], cadena: 0,
-        });
-      }
-      v.caida = false;
-      escena.efectos.push({ x: v.x, y: SUELO, radio: ARMA.martillo.radioCaida, restante: 0.35, total: 0.35, color: COLOR.ambar });
+      golpeArea(v.x, v.y, ARMA.martillo.radioCaida, dmg(D.danoGolpe(D.ARMAS.martillo.danoCaida, m)), eventos, arma);
+      ondasMartillo(dmg(D.danoGolpe(D.ARMAS.martillo.danoOndaCaida, m)), arma);
+      v.caida = null;
+      escena.efectos.push({ x: v.x, y: v.y, radio: ARMA.martillo.radioCaida, restante: 0.35, total: 0.35, color: COLOR.ambar });
     }
 
     // Cadena de la lanza: salta al blanco más cercano no tocado, a ARMA.lanza.cadenaRadio px.
@@ -1128,25 +1328,56 @@
 
     function muereEnemigo(e) {
       escena.enemigos = escena.enemigos.filter((x) => x !== e);
-      partida = N.registrarEnemigoVencido(partida, e.tipo, e.ultimoGolpePor || null);
+      const antes = partida.nivel;
+      const res = N.registrarEnemigoVencido(partida, e.tipo, e.ultimoGolpePor || null);
+      if (res.ok) partida = res.partida;
+      const nivel = textoNivel(antes);
+      if (nivel) mostrar(nivel);
     }
 
+    // Aviso de subida de nivel (AV-06): «¡Nivel N! +3 puntos: gástalos en una fogata.», o "" si el nivel no ha subido
+    // desde `antes`. Los puntos son los de las subidas de esta vez (3 por nivel).
+    function textoNivel(antes) {
+      const subidas = partida.nivel - antes;
+      if (!(subidas > 0)) return "";
+      return "¡Nivel " + partida.nivel + "! +" + subidas * D.PUNTOS_POR_NIVEL + " puntos: gástalos en una fogata.";
+    }
+
+    // Muerte del jefe en combate: se registra ya (XP, puerta, autoguardado). Los cuadros y la fase 3D van
+    // después de aplicar el daño del mismo paso (ver aplicarEventos).
     function muereJefe(j) {
       escena.jefe = null;
       escena.efectos.push({ x: j.x, y: SUELO, radio: 160, restante: 0.6, total: 0.6, color: COLOR.carmesi });
-      derrotarJefe(j.tipo);
+      return registrarDerrotaJefe(j.tipo);
     }
 
-    // Los eventos del paso se aplican en orden. Si una acción cambia el modo (fase 3D, muerte), se corta.
+    // Los eventos del paso se aplican en dos tandas (B16, doble KO): primero las muertes de enemigos y jefes y
+    // después el resto (daño, fases, efectos), cada tanda en su orden. Así un golpe que mata en el mismo fotograma
+    // en que el viajero cae cuenta siempre, y el viajero cae después. Si una acción cambia el modo (muerte), se
+    // corta. Los cuadros del jefe vencido se abren al final si el viajero sigue en juego; si ha caído, salen al
+    // volver a la fogata (terminarMuerte).
     function aplicarEventos(eventos) {
+      const esMuerte = (ev) => ev.tipo === "enemigo-muerto" || ev.tipo === "jefe-muerto";
+      const jefesVencidos = [];
+      for (const ev of eventos.filter(esMuerte)) {
+        if (modo !== "juego") break;
+        if (ev.tipo === "enemigo-muerto") muereEnemigo(ev.ref);
+        else if (muereJefe(ev.ref)) jefesVencidos.push(ev.ref.tipo);
+      }
       for (const ev of eventos) {
+        if (esMuerte(ev)) continue;
         if (modo !== "juego") break;
         if (ev.tipo === "dano") recibirDano(ev.cantidad, ev.origenX);
-        else if (ev.tipo === "enemigo-muerto") muereEnemigo(ev.ref);
-        else if (ev.tipo === "jefe-muerto") muereJefe(ev.ref);
         else if (ev.tipo === "fase") mostrar("El jefe entra en la fase " + ev.fase + ".");
         else if (ev.tipo === "efecto") {
           escena.efectos.push({ x: ev.x, y: ev.y, radio: ev.radio, restante: 0.35, total: 0.35, color: COLOR.alerta });
+        }
+      }
+      for (const id of jefesVencidos) {
+        if (modo === "juego") continuarTrasJefe(id);
+        else if (modo === "muerte") {
+          cuadrosTrasMuerte.push("jefe:" + id + ":caida");
+          if (M.TIPOS_ENEMIGO[id].jefeX === true) entrar3dTrasMuerte = true;
         }
       }
     }
@@ -1170,11 +1401,22 @@
       guardarProgreso();
     }
 
-    // Tras la pantalla de caída: vuelve a la última fogata con la vida al máximo.
+    // Tras la pantalla de caída: vuelve a la última fogata con la vida al máximo. Si un jefe cayó en el mismo
+    // fotograma que el viajero, su cuadro sale antes que el de la fogata.
+    // Si ese jefe era el jefe X (la partida ya está en la fase 3D), tras los cuadros se entra en la fase 3D, como
+    // cuando se le vence sin caer (continuarTrasJefe): antes la partida quedaba en la 3D sin entrar ni avisar.
+    let cuadrosTrasMuerte = [];
+    let entrar3dTrasMuerte = false;
     function terminarMuerte() {
       volverAFogata();
       mostrar("Vuelves a la sala «" + escena.sala.nombre + "».");
-      historiaPedir(["fogata:morir"], "juego", null);
+      const claves = cuadrosTrasMuerte.concat(["fogata:morir"]);
+      const a3d = entrar3dTrasMuerte;
+      cuadrosTrasMuerte = [];
+      entrar3dTrasMuerte = false;
+      historiaPedir(claves, "juego", a3d ? () => {
+        if (modo === "juego" && !partida.muerto && partida.faseActual === "3d") entrar3D();
+      } : null);
     }
 
     // ----------------------------------------------------------------- entrada y acciones del viajero
@@ -1184,11 +1426,46 @@
       entrada.esquivar = false;
       entrada.interactuar = false;
       entrada.arma = null;
+      entrada.curar = false;
+      entrada.bomba = false;
+      if (viajero) {
+        viajero.bufSalto = 0;
+        viajero.bufAtaque = 0;
+        viajero.bufEsquiva = 0;
+      }
     }
 
+    // Consumibles (AV-01): Q cura el 40 % de la vida máxima y R lanza una bomba de 60 de daño a 96 px.
+    function usarConsumible(tipo) {
+      const res = N.usarConsumible(partida, tipo);
+      if (!res.ok) {
+        mostrar(res.error, true);
+        return { ok: false, error: res.error };
+      }
+      partida = res.partida;
+      const quedan = partida.consumibles[tipo];
+      if (tipo === "curacion") {
+        mostrar("Curación: +" + res.efecto.curacion + " de vida. Quedan " + quedan + ".");
+        return { ok: true };
+      }
+      const v = viajero;
+      const cy = v.y - VIAJERO.alto / 2;
+      const eventos = [];
+      for (const obj of blancosVivos()) {
+        if (distancia(obj.x, obj.y - obj.alto / 2, v.x, cy) <= res.efecto.radio) herir(obj, res.efecto.dano, eventos, null);
+      }
+      escena.efectos.push({ x: v.x, y: cy, radio: res.efecto.radio, restante: 0.4, total: 0.4, color: COLOR.acento });
+      mostrar("Bomba: " + res.efecto.dano + " de daño alrededor. Quedan " + quedan + ".");
+      aplicarEventos(eventos);
+      return { ok: true };
+    }
+
+    // Entrada del fotograma. Salto, ataque y esquiva pasan a un búfer con caducidad (CTL-09, decisión 5): si no
+    // se pueden ejecutar ahora (en el aire, en enfriamiento), esperan hasta que caduque el búfer. El salto
+    // también vale durante el coyote. Durante la caída del martillo no se cambia de arma: el cambio espera.
     function procesarEntrada(eventos) {
       const v = viajero;
-      if (entrada.arma) {
+      if (entrada.arma && !v.caida) {
         const pedida = entrada.arma;
         entrada.arma = null;
         if (partida.armas.includes(pedida)) {
@@ -1204,24 +1481,42 @@
         interactuar();
         if (modo !== "juego") return;
       }
+      if (entrada.curar) {
+        entrada.curar = false;
+        usarConsumible("curacion");
+      }
+      if (entrada.bomba) {
+        entrada.bomba = false;
+        usarConsumible("bomba");
+        if (modo !== "juego") return;
+      }
       if (entrada.saltar) {
         entrada.saltar = false;
-        if (v.enSuelo && v.esquivaT <= 0) {
-          v.vy = -FISICA.saltoV;
-          v.enSuelo = false;
-        }
+        v.bufSalto = FISICA.bufSaltoT;
       }
       if (entrada.esquivar) {
         entrada.esquivar = false;
-        if (v.esquivaCd <= 0 && v.esquivaT <= 0) {
-          v.esquivaT = FISICA.esquivaT;
-          v.esquivaCd = FISICA.esquivaCd;
-          v.esquivaDir = v.mirando;
-        }
+        v.bufEsquiva = FISICA.bufAccionT;
       }
       if (entrada.atacar) {
         entrada.atacar = false;
-        if (v.armaCd <= 0) atacar(stats(), eventos);
+        v.bufAtaque = FISICA.bufAccionT;
+      }
+      if (v.bufSalto > 0 && (v.enSuelo || v.coyoteT > 0) && v.esquivaT <= 0) {
+        v.bufSalto = 0;
+        v.coyoteT = 0;
+        v.vy = -FISICA.saltoV;
+        v.enSuelo = false;
+      }
+      if (v.bufEsquiva > 0 && v.esquivaCd <= 0 && v.esquivaT <= 0) {
+        v.bufEsquiva = 0;
+        v.esquivaT = FISICA.esquivaT;
+        v.esquivaCd = FISICA.esquivaCd;
+        v.esquivaDir = v.mirando;
+      }
+      if (v.bufAtaque > 0 && v.armaCd <= 0) {
+        v.bufAtaque = 0;
+        atacar(stats(), eventos);
       }
     }
 
@@ -1284,12 +1579,17 @@
       return "Cofre: " + partes.join(", ") + ".";
     }
 
+    // Tirada propia de cada cofre (AV-15), como los secretos: el mismo cofre da el mismo botín en cualquier orden
+    // y tras recargar.
+    const rngCofre = (id) => crearRng(derivarSemilla(partida.semilla, "cofre:" + id));
+
     function abrirCofre(id) {
       if (partida.cofresAbiertos.includes(id)) {
         mostrar("Este cofre ya está abierto.");
         return;
       }
-      const res = N.abrirCofre(partida, id, rng);
+      const antes = partida.nivel;
+      const res = N.abrirCofre(partida, id, rngCofre(id));
       if (!res.ok) {
         mostrar(res.error, true);
         return;
@@ -1298,7 +1598,8 @@
       modo = "cofre";
       modoT = FISICA.cofreT;
       limpiarEntrada();
-      mostrar(textoRecompensa(res.recompensa));
+      const nivel = textoNivel(antes);
+      mostrar(textoRecompensa(res.recompensa) + (nivel ? " " + nivel : ""));
     }
 
     // ----------------------------------------------------------------- secretos de sala
@@ -1393,6 +1694,9 @@
     function historiaPedir(claves, volverA, alTerminar) {
       const nuevas = pendientes(claves);
       if (nuevas.length === 0) {
+        // Mismo final que tras la última línea: el modo pasa a volverA (con el cuadro «final» ya visto, como en los
+        // guardados de victoria anteriores a la decisión 3, la victoria no se quedaba en "tres_d").
+        modo = volverA;
         if (alTerminar) alTerminar();
         return;
       }
@@ -1430,8 +1734,31 @@
       historiaPedir(claves, "juego", alTerminar || null);
     }
 
+    // XP de la fase 3D sin farmeo (FL-10, AV-13): onXP la acumula por sector en xp3dPendiente (memoria). Al
+    // superar un sector se cobra solo si es la primera vez (N.superarSector3d); al caer o salir se descarta la del
+    // sector a medias, así que caer y salir valen lo mismo. La del Coloso se cobra al vencerlo.
+    let xp3dPendiente = {};
+    const sector3dActual = () => {
+      try {
+        if (control3d) return control3d.estado().sector;
+      } catch (e) {
+        // Sin estado legible se usa el último sector visto.
+      }
+      return vigia3d ? vigia3d.sector : partida.sector3d;
+    };
+
+    // Cobra la XP pendiente del sector `sector` (si es la primera vez que se supera) y mueve el punto de control
+    // a `siguiente`.
+    function superarSector(sector, siguiente) {
+      const xp = Math.max(0, Math.round(xp3dPendiente[sector] || 0));
+      delete xp3dPendiente[sector];
+      const res = N.superarSector3d(partida, sector, siguiente, xp);
+      if (res.ok) partida = res.partida;
+    }
+
     // Fase 3D: la fase no avisa de sus sectores ni de las fases del Coloso, así que se lee su estado()
     // en cada fotograma de pantalla. Al cambiar, se pausa, se muestra el cuadro y se reanuda.
+    // Al cambiar de sector se mueve el punto de control (partida.sector3d, COL-09/FL-11) y se guarda (decisión 8).
     function vigilar3d() {
       if (!control3d || !vigia3d || modo !== "tres_d") return;
       const e = control3d.estado();
@@ -1439,7 +1766,9 @@
       const claves = [];
       if (e.sector !== vigia3d.sector) {
         if (e.sector === "S2" || e.sector === "S3") claves.push("3d:" + e.sector);
+        superarSector(vigia3d.sector, e.sector);
         vigia3d.sector = e.sector;
+        guardarProgreso();
       }
       if (e.fase !== null && e.fase !== vigia3d.fase) {
         claves.push("3d:coloso:" + e.fase);
@@ -1456,8 +1785,26 @@
     // Todo guardado va con sala = última fogata encendida (docs/ceniza-diseno.md, 10.1). Así una recarga
     // lleva al viajero a la fogata y no a la sala donde se hizo el cambio (cuadros de historia, secretos,
     // compras). La partida en memoria no cambia de sala. Solo al encender una fogata se guarda la sala real,
-    // porque descansarEnFogata deja ultimaFogata igual a la sala actual.
+    // porque encenderFogata deja ultimaFogata igual a la sala actual.
+    // Además de la fogata (guardado manual) se guarda solo al vencer a un jefe, al entrar en la fase 3D y en
+    // cada cambio de sector 3D (decisión 8 del dueño).
+    // Tiempo jugado (FL-14): cada guardado suma a partida.tiempoJugado los segundos de simulación 2D desde el
+    // anterior y los de los intentos 3D terminados (caída, salida o victoria). Se suman segundos enteros; la
+    // fracción espera al siguiente guardado.
+    let tiempoAnotado = 0;       // valor de `tiempo` ya sumado a la partida
+    let tiempo3dSinAnotar = 0;   // s de intentos 3D terminados aún no sumados
+    let restoTiempo = 0;         // fracción de segundo pendiente
+    function anotarTiempo() {
+      const total = (tiempo - tiempoAnotado) + tiempo3dSinAnotar + restoTiempo;
+      tiempoAnotado = tiempo;
+      tiempo3dSinAnotar = 0;
+      const enteros = Math.max(0, Math.floor(total + 1e-9));
+      restoTiempo = Math.max(0, total - enteros);
+      if (enteros > 0) partida = N.sumarTiempo(partida, enteros);
+    }
+
     function guardarProgreso() {
+      anotarTiempo();
       if (typeof op.onGuardar !== "function") return;
       const copia = clonar(partida);
       copia.sala = partida.ultimaFogata;
@@ -1466,9 +1813,17 @@
 
     // ----------------------------------------------------------------- fogata
 
-    // Encender la fogata: primero el cuadro de su momento (fogata:N, la primera vez) y luego el panel.
+    // E en la fogata (AV-05): la enciende (última fogata, consolida los núcleos de la sala y guarda con la sala
+    // real) y abre el panel, después del cuadro de su momento (fogata:N, la primera vez). Descansar cura y repuebla.
     function abrirFogata() {
       if (partida.muerto || modo !== "juego") return;
+      const res = N.encenderFogata(partida);
+      if (!res.ok) {
+        mostrar(res.error, true);
+        return;
+      }
+      partida = res.partida;
+      guardarProgreso();
       historiaPedir(["fogata:" + escena.sala.zona], "juego", () => {
         if (partida.muerto || modo !== "juego") return;
         modo = "fogata";
@@ -1484,10 +1839,11 @@
       ui.fogata(false);
     }
 
-    // Enciende la fogata: vida al máximo, consolida núcleos, guarda y repuebla la sala.
+    // Descansa en la fogata: vida al máximo, consolida núcleos, guarda y repuebla la sala.
     function descansar() {
-      if (!escena.sala.fogata || partida.muerto) return { ok: false, error: "No hay fogata aquí." };
-      partida = N.descansarEnFogata(partida);
+      const res = N.descansarEnFogata(partida);
+      if (!res.ok) return { ok: false, error: res.error };
+      partida = res.partida;
       cache.clear();
       repoblarSala();
       guardarProgreso();
@@ -1578,17 +1934,50 @@
       }
     }
 
-    // Derrota de un jefe. Si ya estaba vencido no hace nada (el núcleo no da XP dos veces).
-    // El cuadro de la caída va antes de la fase 3D (si el jefe da paso a ella).
-    function derrotarJefe(id) {
+    // Registro de la derrota de un jefe: XP y puerta (núcleo), cofre del jefe X (AV-10) y autoguardado
+    // (decisión 8). Devuelve true si es la primera vez; si ya estaba vencido o el viajero está muerto, false.
+    function registrarDerrotaJefe(id) {
       const antes = partida.jefesVencidos.length;
-      partida = N.registrarJefeVencido(partida, id);
+      const nivelAntes = partida.nivel;
+      const res = N.registrarJefeVencido(partida, id);
       limpiarJefe(id);
-      if (partida.jefesVencidos.length === antes) return;
-      mostrar("Derrotado: " + M.TIPOS_ENEMIGO[id].nombre + ".");
+      if (!res.ok) return false;
+      partida = res.partida;
+      if (partida.jefesVencidos.length === antes) return false;
+      let texto = "Derrotado: " + M.TIPOS_ENEMIGO[id].nombre + ".";
+      // El jefe X da paso a la fase 3D nada más caer: su cofre se abre solo, con su tirada propia.
+      if (M.TIPOS_ENEMIGO[id].jefeX === true) {
+        const cofre = N.cofreDeJefe(partida, id);
+        if (cofre) {
+          const r = N.abrirCofre(partida, cofre, rngCofre(cofre), { desdeOtraSala: true });
+          if (r.ok) {
+            partida = r.partida;
+            texto += " " + textoRecompensa(r.recompensa);
+          }
+        }
+        // Se entra en la 3D sin cruzar ninguna puerta: los núcleos del cofre (y de la sala) se consolidan ya, o la
+        // primera caída en la 3D los borraría y el cofre no se puede volver a abrir.
+        const c = N.consolidarNucleos(partida);
+        if (c.ok) partida = c.partida;
+      }
+      const nivel = textoNivel(nivelAntes);
+      if (nivel) texto += " " + nivel;
+      guardarProgreso();
+      mostrar(texto);
+      return true;
+    }
+
+    // Tras registrar la derrota: el cuadro de la caída y, si el jefe da paso a ella, la fase 3D.
+    function continuarTrasJefe(id) {
       historiaPedir(["jefe:" + id + ":caida"], "juego", () => {
         if (partida.faseActual === "3d") entrar3D();
       });
+    }
+
+    // Derrota de un jefe (gancho de pruebas y combate sin daño pendiente). Si ya estaba vencido no hace nada
+    // (el núcleo no da XP dos veces). El cuadro de la caída va antes de la fase 3D.
+    function derrotarJefe(id) {
+      if (registrarDerrotaJefe(id)) continuarTrasJefe(id);
     }
 
     // Bonos del personaje para Ceniza3D (docs 4.2 y 5.4). La vida extra va en HP sobre la base.
@@ -1615,43 +2004,170 @@
       ui.escena3d(false);
     }
 
-    // Victoria en 3D: primero el cuadro del final (sobre la escena de 3D, que sigue montada), luego
-    // se cierra la fase 3D, se marca la victoria y se avisa a la página (registro y guardado).
-    function alVictoria3d() {
-      partida = N.registrarVictoria(partida);
-      historiaPedir(["final"], "victoria", () => {
+    // Fin de un intento 3D: su tiempo cuenta para tiempoJugado (se suma en el siguiente guardado) y sus bajas por
+    // arma se acumulan en partida.bajas3d para el resumen de la victoria (todos los intentos, no solo el último).
+    function contarIntento3d(r) {
+      const t = r && Number(r.tiempo);
+      if (Number.isFinite(t) && t > 0) tiempo3dSinAnotar += t;
+      if (r && r.bajasPorArma && typeof r.bajasPorArma === "object") partida = N.sumarBajas3d(partida, r.bajasPorArma);
+    }
+
+    // Si el intento terminó en un sector posterior al último que vio vigilar3d (el cambio de sector y la caída o la
+    // salida cayeron entre dos sondeos), ese sector se da por superado antes de descartar la XP pendiente: así no se
+    // pierden su punto de control ni su XP. El sector final es el del resumen (r.sector) o, si no viene, el del estado.
+    function cerrarSectorPendiente(r) {
+      if (!vigia3d) return;
+      const sector = r && N.SECTORES_3D.includes(r.sector) ? r.sector : sector3dActual();
+      if (N.SECTORES_3D.indexOf(sector) <= N.SECTORES_3D.indexOf(vigia3d.sector)) return;
+      superarSector(vigia3d.sector, sector);
+      vigia3d.sector = sector;
+    }
+
+    // Acción diferida con el reloj del bucle 2D (D17): avanza con los fotogramas de pantalla (cuadro) y, en prueba,
+    // con avanzar(), aunque el modo esté congelado (fase 3D). Solo hay una a la vez.
+    function esperar(segundos, accion) {
+      espera = { t: segundos, accion };
+    }
+    function avanzarEspera(dt) {
+      if (!espera) return;
+      espera.t -= dt;
+      if (espera.t > 1e-9) return;
+      const accion = espera.accion;
+      espera = null;
+      accion();
+    }
+
+    // Victoria en 3D: se cobra la XP del Coloso, se marca la victoria (colosoVencido) y se guarda ya, para no perderla
+    // si se cierra la página. La fase 3D sigue montada 4,5 s (FISICA.finalVistaT, D17): se ve la caída del Coloso y
+    // su panel. Después sale el cuadro del final, se cierra la fase 3D, se abre el resumen (G5-07) y se avisa a la
+    // página (registro y guardado).
+    function alVictoria3d(r) {
+      contarIntento3d(r);
+      const actual = sector3dActual();
+      if (vigia3d && vigia3d.sector !== actual) superarSector(vigia3d.sector, actual);
+      superarSector(actual, "COLOSO");
+      xp3dPendiente = {};
+      const res = N.registrarVictoria(partida);
+      if (!res.ok) {
+        // Sin victoria registrada (hoy no hay forma de llegar aquí): ni cuadro final, ni resumen, ni onVictoria. Se
+        // vuelve a la pausa 2D como al salir de la fase 3D, con el error a la vista.
         cerrar3d();
-        mostrar("Coloso derrotado. Victoria.");
-        if (typeof op.onVictoria === "function") op.onVictoria(clonar(partida));
+        modo = "pausa";
+        ui.pausa(true);
+        guardarProgreso();
+        mostrar("No se pudo registrar la victoria: " + res.error, true);
+        return;
+      }
+      partida = res.partida;
+      guardarProgreso();
+      const r3 = r && typeof r === "object" ? r : {};
+      esperar(FISICA.finalVistaT, () => {
+        historiaPedir(["final"], "victoria", () => {
+          cerrar3d();
+          abrirResumenVictoria(r3);
+        });
       });
     }
 
-    // Caída en 3D: cuenta como muerte del viajero y vuelve a la última fogata.
-    function alCaida3d() {
-      cerrar3d();
-      partida = N.danioAJugador(partida, 1e6);
-      volverAFogata();
-      mostrar("Caíste en la fase 3D: vuelves a la última fogata.", true);
-      historiaPedir(["fogata:morir"], "juego", null);
+    // Resumen de la victoria y aviso a la página (onVictoria: registro). Tras el cuadro «final».
+    function abrirResumenVictoria(r3) {
+      mostrar("Coloso derrotado. Victoria.");
+      anotarTiempo();
+      datosResumen = resumenVictoria(r3);
+      ui.resumen(datosResumen);
+      if (typeof op.onVictoria === "function") op.onVictoria(clonar(partida));
     }
 
-    // Salida desde el menú de pausa de 3D: regresa a la pantalla de pausa de 2D sin penalización.
-    function alSalir3d() {
+    // Arma con más cuenta en `cuentas` ({ arma: n }), en el orden de `orden` si empatan; null si todas valen 0.
+    function masUsada(cuentas, orden) {
+      let mejor = null;
+      for (const a of orden) {
+        const n = Number(cuentas && cuentas[a]) || 0;
+        if (n > 0 && (mejor === null || n > cuentas[mejor])) mejor = a;
+      }
+      return mejor;
+    }
+
+    // Resumen de la partida ganada (DEC-6, P1-#14, FL-13): tiempo jugado (FL-14), bajas de la 2D (las de usos: con
+    // arma) y de todos los intentos 3D (partida.bajas3d, acumuladas en contarIntento3d), arma favorita de cada fase
+    // (2D: más usos; 3D: más bajas en todos los intentos), XP y nivel. Solo lectura.
+    function resumenVictoria(r3) {
+      const usos = partida.usos || {};
+      const bajas2d = ARMAS_2D.reduce((t, a) => t + (Number(usos[a]) || 0), 0);
+      const porArma = partida.bajas3d || {};
+      const total3d = ARMAS_3D.reduce((t, a) => t + (Number(porArma[a]) || 0), 0);
+      const sinDesglose = !(r3.bajasPorArma && typeof r3.bajasPorArma === "object");
+      // Un resumen 3D sin desglose por arma (no debería pasar): su total menos el Coloso.
+      const bajas3d = total3d > 0 || !sinDesglose ? total3d : Math.max(0, (Number(r3.enemigosDerrotados) || 0) - 1);
+      const favorita2d = masUsada(usos, ARMAS_2D);
+      const favorita3d = masUsada(porArma, ARMAS_3D);
+      return {
+        tiempo: partida.tiempoJugado,
+        bajas2d,
+        jefes: partida.jefesVencidos.length,
+        bajas3d,
+        arma2d: favorita2d ? NOMBRE_ARMA[favorita2d] : null,
+        arma3d: favorita3d ? NOMBRE_ARMA_3D[favorita3d] : (ARMAS_3D.includes(r3.arma) ? NOMBRE_ARMA_3D[r3.arma] : null),
+        nivel: partida.nivel,
+        xp: partida.xp,
+        muertes: partida.muertes,
+        epilogo: CH.texto("final.pregunta", datosHistoria(partida.personaje)),
+      };
+    }
+
+    // Caída en 3D: cuenta como muerte del viajero y vuelve a la última fogata. La XP del sector a medias se
+    // pierde; el punto de control (sector3d) se conserva. La fase 3D sigue montada 4,5 s con su panel «Has caído»
+    // (tiempo, XP y bajas) antes de volver (D17).
+    function alCaida3d(r) {
+      contarIntento3d(r);
+      cerrarSectorPendiente(r);
+      xp3dPendiente = {};
+      esperar(FISICA.finalVistaT, () => {
+        cerrar3d();
+        partida = N.danioAJugador(partida, 1e6);
+        volverAFogata();
+        mostrar(AVISO_CAIDA_3D, true);
+        historiaPedir(["fogata:morir"], "juego", null);
+      });
+    }
+
+    // «Volver a la fase 3D» del menú de pausa 2D: solo en pausa y con la partida en la fase 3D.
+    function volverA3dDesdePausa() {
+      if (modo !== "pausa" || partida.faseActual !== "3d" || partida.muerto) return;
+      entrar3D();
+    }
+
+    // Salida desde el menú de pausa de 3D: regresa a la pantalla de pausa de 2D sin penalización. Como al caer, la
+    // XP del sector a medias se pierde (AV-13: salir y caer valen igual) y se guarda.
+    function alSalir3d(r) {
+      contarIntento3d(r);
+      cerrarSectorPendiente(r);
+      xp3dPendiente = {};
       cerrar3d();
       modo = "pausa";
       ui.pausa(true);
+      guardarProgreso();
     }
 
-    // Entrar en la fase 3D: el cuadro de entrada (y el del primer sector) se muestran antes de
-    // arrancar Ceniza3D, que se comprueba al final, cuando ya han tenido tiempo de cargar sus scripts.
+    // Entrar en la fase 3D: se guarda (decisión 8) y el cuadro de entrada (y el del sector del punto de control)
+    // se muestran antes de arrancar Ceniza3D, que se comprueba al final, cuando ya han tenido tiempo de cargar sus
+    // scripts.
     function entrar3D() {
       modo = "tres_d";
       limpiarEntrada();
       ui.pausa(false);
       ui.fogata(false);
       ui.escena3d(true);
+      if (aviso.texto === AVISO_FASE_3D) aviso = { texto: "", t: 0, error: false };
+      // Pasar a la 3D es dejar la sala sin cruzar una puerta: se consolidan sus núcleos (una caída en la 3D vuelve a
+      // la fogata con nucleosSala a 0).
+      const c = N.consolidarNucleos(partida);
+      if (c.ok) partida = c.partida;
+      guardarProgreso();
       if (typeof op.onFase3D === "function") op.onFase3D(clonar(partida));
-      historiaPedir(["3d:entrada", "3d:S1"], "tres_d", arrancar3D);
+      const claves = ["3d:entrada"];
+      if (partida.sector3d !== "COLOSO") claves.push("3d:" + partida.sector3d);
+      historiaPedir(claves, "tres_d", arrancar3D);
     }
 
     function arrancar3D() {
@@ -1674,20 +2190,28 @@
           }
         }
       }
+      // Punto de control (COL-09, FL-11, AV-03): se empieza en el último sector alcanzado, con sus armas
+      // previas (sectorInicial). Cada intento tras una caída usa otra semilla (BAL-11): semilla + muertes.
+      xp3dPendiente = {};
+      vigia3d = { sector: partida.sector3d, fase: null };
       try {
         control3d = C3.start({
           contenedor: ui.contenedor3d(),
           bonos: bonosPara3D(),
-          semilla: partida.semilla,
+          semilla: (partida.semilla + partida.muertes) % 4294967296,
+          sectorInicial: partida.sector3d,
           onVictoria: alVictoria3d,
           onCaida: alCaida3d,
           onSalir: alSalir3d,
+          // La XP del panel «Has caído» es la de todo el intento; la del sector a medias se descarta (alCaida3d).
+          avisoCaida: AVISO_XP_CAIDA_3D,
           onXP: (n) => {
-            const cantidad = Math.round(Number(n));
-            if (cantidad > 0) partida = N.ganarXp(partida, cantidad);
+            const cantidad = Number(n);
+            if (!(cantidad > 0)) return;
+            const sector = sector3dActual();
+            xp3dPendiente[sector] = (xp3dPendiente[sector] || 0) + cantidad;
           },
         });
-        vigia3d = { sector: "S1", fase: null };
       } catch (e) {
         control3d = null;
         ui.escena3d(false);
@@ -1710,7 +2234,10 @@
 
     // Pistas de la primera zona. `vigente` dice si el momento sigue dando: se comprueba al mostrarla.
     const PISTAS = Object.freeze({
-      fogata: { vigente: () => enZona1() && enFogata(), texto: () => "E enciende la fogata: guarda y cura." },
+      fogata: {
+        vigente: () => enZona1() && enFogata(),
+        texto: () => "E enciende la fogata: guarda. Descansar cura y hace volver a los enemigos.",
+      },
       cofre: { vigente: () => enZona1() && cofreCerca(), texto: () => "E abre el cofre." },
       ataque: {
         vigente: () => enZona1() && enemigoCerca(),
@@ -1797,6 +2324,10 @@
       v.invT = Math.max(0, v.invT - PASO);
       v.esquivaCd = Math.max(0, v.esquivaCd - PASO);
       v.armaCd = D.restarFotograma(v.armaCd, PASO);
+      v.bufSalto = D.restarFotograma(v.bufSalto, PASO);
+      v.bufAtaque = D.restarFotograma(v.bufAtaque, PASO);
+      v.bufEsquiva = D.restarFotograma(v.bufEsquiva, PASO);
+      v.coyoteT = D.restarFotograma(v.coyoteT, PASO);
       if (v.comboT > 0) {
         v.comboT -= PASO;
         if (v.comboT <= 0) v.combo = 0;
@@ -1819,7 +2350,13 @@
     }
 
     // Un fotograma fijo de 1/60 s. Durante la animación de cofre y la caída solo avanzan los tiempos.
+    // Una pausa pendiente (la ventana perdió el foco en el cofre o la caída, B13) se aplica al volver a juego.
     function paso() {
+      if (pausaPendiente && modo === "juego") {
+        pausaPendiente = false;
+        ponerPausa(true);
+        return;
+      }
       if (modo === "cofre" || modo === "muerte") {
         tiempo += PASO;
         modoT -= PASO;
@@ -1850,13 +2387,18 @@
     }
 
     // avanzar(s) avanza s segundos de simulación en fotogramas de 1/60 s. No avanza en pausa, en fogata,
-    // en cuadros de historia, en 3D ni tras la victoria (ver modoCongelado).
+    // en cuadros de historia, en 3D ni tras la victoria (ver modoCongelado). Una espera pendiente (el final de un
+    // intento 3D, D17) sí corre con esos fotogramas, como con el bucle de pantalla; al cumplirse, sigue la simulación.
     function avanzar(segundos) {
       const s = Number(segundos);
       if (!Number.isFinite(s) || s < 0) throw new RangeError("avanzar necesita un número de segundos no negativo");
       const pasos = Math.round(s / PASO);
       vigilar3d();
       for (let i = 0; i < pasos; i++) {
+        if (espera) {
+          avanzarEspera(PASO);
+          continue;
+        }
         if (modoCongelado()) break;
         paso();
       }
@@ -1894,11 +2436,18 @@
         armas: partida.armas.slice(),
         maestria: Object.fromEntries(ARMAS_2D.map((a) => [a, maestriaDe(a)])),
         secretos: partida.secretos.slice(),
+        usos: Object.assign({}, partida.usos),
+        consumibles: Object.assign({}, partida.consumibles),
+        sector3d: partida.sector3d,
+        sectores3d: partida.sectores3d.slice(),
+        tiempoJugado: partida.tiempoJugado,
         historia: partida.historia.slice(),
         ayudas: Array.isArray(partida.ayudas) ? partida.ayudas.slice() : [],
         dialogo: historia ? verHistoria() : null,
         pista: pistaActual(),
         aviso: aviso.texto,
+        esperaFinal: espera ? redondear2(Math.max(0, espera.t)) : null,
+        resumen: datosResumen ? clonar(datosResumen) : null,
       };
     }
 
@@ -1914,8 +2463,10 @@
       for (let i = 0; i < sala.cofres.length; i++) {
         const c = sala.cofres[i];
         if (solapa(area, { x0: c.x - 20, x1: c.x + 20, y0: c.y - 28, y1: c.y })) {
-          const abierto = partida.cofresAbiertos.includes(sala.id + "#" + i);
-          return { texto: abierto ? "Cofre abierto" : "E: abrir cofre", x: c.x, y: c.y - 40 };
+          const id = sala.id + "#" + i;
+          const abierto = partida.cofresAbiertos.includes(id);
+          const texto = abierto ? "Cofre abierto" : N.cofreDisponible(partida, id) ? "E: abrir cofre" : "Sellado: vence al jefe";
+          return { texto, x: c.x, y: c.y - 40 };
         }
       }
       if (secretoVisible() && solapa(area, cajaSecreto(sala))) {
@@ -1942,13 +2493,40 @@
         efectos: escena.efectos,
         viajero,
         tiempo,
+        parpadea: modo === "juego",
         ultimaFogata: partida.ultimaFogata,
         muerte: modo === "muerte",
         puertaBloqueada,
         cofreAbierto: (id) => partida.cofresAbiertos.includes(id),
+        cofreSellado: (id) => !N.cofreDisponible(partida, id),
         pista: pistaCercana(),
         secreto: secretoVisible() ? escena.sala.secreto : null,
       };
+    }
+
+    // Ganchos de pruebas (CENIZA_TEST.preparar): preparan escenarios difíciles de alcanzar jugando. Solo con prueba=1.
+    // datos: { jefeVida (PV del jefe de la sala), enemigo: { indice, x } (mueve al enemigo vivo `indice`),
+    // proyectil (se añade a la escena tal cual), consumibles: { curacion, bomba }, vulnerable (quita la
+    // invulnerabilidad del viajero) }. Devuelve true si se aplicó todo.
+    function prepararPrueba(datos) {
+      const d = datos || {};
+      let ok = true;
+      if (d.jefeVida !== undefined) {
+        if (escena.jefe) escena.jefe.vida = Number(d.jefeVida);
+        else ok = false;
+      }
+      if (d.enemigo) {
+        const e = escena.enemigos.filter((x) => !x.muerto)[d.enemigo.indice];
+        if (e) e.x = Number(d.enemigo.x);
+        else ok = false;
+      }
+      if (d.proyectil) escena.proyectiles.push(Object.assign({ golpeados: [], perfora: false, cadena: 0 }, d.proyectil));
+      if (d.consumibles) partida = Object.assign(clonar(partida), { consumibles: Object.assign({}, partida.consumibles, d.consumibles) });
+      if (d.vulnerable) {
+        viajero.invT = 0;
+        viajero.esquivaT = 0;
+      }
+      return ok;
     }
 
     // Gancho de pruebas (CENIZA_TEST.matarEnemigosDeSala): mata a los enemigos vivos de la sala actual, sin efectos fuera de ella.
@@ -1956,7 +2534,8 @@
       const vivos = escena.enemigos.filter((e) => !e.muerto);
       for (const e of vivos) {
         e.muerto = true;
-        partida = N.registrarEnemigoVencido(partida, e.tipo, e.ultimoGolpePor || null);
+        const res = N.registrarEnemigoVencido(partida, e.tipo, e.ultimoGolpePor || null);
+        if (res.ok) partida = res.partida;
       }
       escena.enemigos = [];
       return vivos.length;
@@ -1967,11 +2546,30 @@
     // y después, si la partida no ha visto los controles, el cuadro de controles.
     function iniciar() {
       cargarSala(partida.sala, null);
+      // Una partida ganada solo llega aquí si la página la reabre con el registro pendiente (la victoria se guarda
+      // antes de los 4,5 s de la caída del Coloso y se recargó en ese hueco): se ofrecen el cuadro «final» si no se
+      // vio, el resumen y el registro (onVictoria), como al terminar.
+      if (partida.faseActual === "victoria") {
+        historiaPedir(["final"], "victoria", () => abrirResumenVictoria({}));
+        return;
+      }
       mostrar("Entras en la sala «" + escena.sala.nombre + "».");
-      historiaPedir(["inicio"], "juego", () => alEntrarSala(mostrarControlesPendientes));
+      historiaPedir(["inicio"], "juego", () => alEntrarSala(() => {
+        // Una partida guardada en la fase 3D (autoguardado al entrar en ella o victoria antigua normalizada) se reabre
+        // en 2D en la última fogata: el aviso fijo dice que sigue en la 3D y dónde está el botón para volver.
+        if (partida.faseActual === "3d" && modo === "juego") mostrar(AVISO_FASE_3D, false, Infinity);
+        mostrarControlesPendientes();
+      }));
+    }
+
+    // Al perder el foco: pausa ya si se está jugando; en el cofre o en la caída, al volver a juego (B13).
+    function pausarAlPerderFoco() {
+      if (modo === "cofre" || modo === "muerte") pausaPendiente = true;
+      else ponerPausa(true);
     }
 
     function ponerPausa(activa) {
+      if (!activa) pausaPendiente = false;
       if (activa && modo === "juego") {
         modo = "pausa";
         limpiarEntrada();
@@ -1986,6 +2584,7 @@
     const armaActiva = () => (viajero ? viajero.arma : null);
 
     function destruir() {
+      espera = null;
       if (control3d) cerrar3d();
     }
 
@@ -2003,6 +2602,7 @@
       pista: () => pistaCercana(),
       partida: () => partida,
       ponerPausa,
+      pausarAlPerderFoco,
       abrirFogata,
       cerrarFogata,
       descansar,
@@ -2012,7 +2612,11 @@
       intentarCruzar,
       matarEnemigosDeSala,
       derrotarJefe,
+      usarConsumible,
+      prepararPrueba,
       entrar3D,
+      volverA3dDesdePausa,
+      avanzarEspera,
       comprarArma,
       cambiarArmaCiclica,
       avanzarHistoria,
@@ -2053,7 +2657,7 @@
 .av-fila{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px solid #4a3b32}
 .av-tactil{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;margin-top:10px;touch-action:none}
 .av-personaje{margin-top:10px}
-.av-3d{display:none;width:100%;min-height:360px}
+.av-3d{display:none;position:fixed;top:0;left:0;right:0;height:100vh;height:100dvh;z-index:35;background:#05060a;overflow:hidden;overscroll-behavior:contain}
 .av-historia{display:none;position:fixed;inset:0;z-index:40;align-items:flex-end;justify-content:center;padding:16px;background:rgba(11,8,7,.6)}
 .av-historia-caja{width:100%;max-width:640px;max-height:70vh;overflow:auto;padding:16px;background:#1c1714;border:1px solid #4a3b32;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
 .av-historia-titulo{margin:0 0 8px;font-size:15px;font-weight:600;color:#e06b2d}
@@ -2065,6 +2669,25 @@
 .av-leyenda-lista dt{font-weight:600;color:#e06b2d}
 .av-leyenda-lista dd{margin:0;color:#f3e9d8}
 .av-leyenda-nota{margin:0 0 14px;font-size:13px;color:#b9b2a6}
+.av-tactil-izq,.av-tactil-der{display:contents}
+.av-solo-horizontal{display:none}
+.av-epilogo{margin:0 0 12px;font-size:17px;line-height:1.5;font-style:italic;color:#f2a541}
+.av-resumen-registro{display:flex;justify-content:center;margin-top:12px}
+.av-resumen-registro:empty{display:none}
+@media (orientation:landscape) and (max-height:500px){
+.av-raiz{padding:8px 12px;font-size:13px}
+.av-canvas{width:auto;max-width:100%;height:calc(100vh - var(--av-hud-alto,110px) - 24px);height:calc(100dvh - var(--av-hud-alto,110px) - 24px);margin:0 auto}
+.av-hud{gap:2px 12px;margin:4px 0}
+.av-barra{width:96px}
+.av-hud .av-armas{display:none}
+.av-solo-horizontal{display:inline}
+.av-mensaje{min-height:18px;margin:2px 0}
+.av-pista{min-height:18px;margin:0 0 2px}
+.av-tactil{position:absolute;left:0;right:0;top:0;height:calc(100vh - var(--av-hud-alto,110px) - 24px);height:calc(100dvh - var(--av-hud-alto,110px) - 24px);margin:0;pointer-events:none;display:block}
+.av-tactil .av-boton{pointer-events:auto;min-width:44px;padding:6px 8px;font-size:13px;background:rgba(28,23,20,.72)}
+.av-tactil-izq{display:flex;flex-direction:column;gap:8px;position:absolute;left:0;bottom:0}
+.av-tactil-der{display:grid;grid-template-columns:repeat(2,auto);gap:6px;position:absolute;right:0;bottom:0}
+}
 `;
 
   function crearEl(doc, tag, clase, texto) {
@@ -2120,6 +2743,7 @@
       refrescarPanel: () => {},
       historia: () => {},
       leyenda: () => {},
+      resumen: () => {},
     };
     const motor = crearMotor(op, ui);
 
@@ -2148,9 +2772,15 @@
     const nucleosTexto = crearEl(doc, "span", null, "");
     const chatarraTexto = crearEl(doc, "span", null, "");
     const zonaTexto = crearEl(doc, "span", null, "");
-    for (const el of [vidaBarra, vidaTexto, nivelTexto, nucleosTexto, chatarraTexto, zonaTexto]) hud.appendChild(el);
+    // Consumibles (AV-01): cuántas curaciones y bombas quedan, con su tecla en escritorio.
+    const consumiblesTexto = crearEl(doc, "span", "av-consumibles", "");
+    // Arma activa en texto: solo se ve en horizontal compacto, donde se ocultan los botones 1 a 4 (CTL-02).
+    const armaTexto = crearEl(doc, "span", "av-solo-horizontal", "");
+    for (const el of [vidaBarra, vidaTexto, nivelTexto, nucleosTexto, chatarraTexto, zonaTexto, consumiblesTexto, armaTexto]) {
+      hud.appendChild(el);
+    }
 
-    const grupoArmas = crearEl(doc, "div", "av-grupo");
+    const grupoArmas = crearEl(doc, "div", "av-grupo av-armas");
     const botonesArma = {};
     ARMAS_2D.forEach((arma, i) => {
       const nombre = NOMBRE_ARMA[arma];
@@ -2180,8 +2810,13 @@
 
     // Controles táctiles: solo en pantallas táctiles. Un toque solo cuenta en juego: lo pulsado en pausa,
     // en la fogata o en la animación de caída no se ejecuta después, al reanudar.
+    // En vertical van debajo de la escena, en una fila; en horizontal compacto (CTL-02) se superponen a los lados del
+    // lienzo, como en la arena: moverse a la izquierda y el resto a la derecha.
     if (esTactil()) {
       const tactil = crearEl(doc, "div", "av-tactil");
+      const lado = { izq: crearEl(doc, "div", "av-tactil-izq"), der: crearEl(doc, "div", "av-tactil-der") };
+      tactil.appendChild(lado.izq);
+      tactil.appendChild(lado.der);
       const mantener = (texto, etiqueta, clave) => {
         const b = boton(doc, texto, etiqueta, () => {});
         b.addEventListener("pointerdown", () => { if (motor.modo() === "juego") motor.entrada[clave] = true; });
@@ -2195,15 +2830,18 @@
         b.addEventListener("pointerdown", () => { if (motor.modo() === "juego") motor.entrada[clave] = true; });
         return b;
       };
-      tactil.appendChild(mantener("Izquierda", "Moverse a la izquierda", "izq"));
-      tactil.appendChild(mantener("Derecha", "Moverse a la derecha", "der"));
-      tactil.appendChild(pulsar("Saltar", "Saltar", "saltar"));
-      tactil.appendChild(pulsar("Atacar", "Atacar con el arma activa", "atacar"));
-      tactil.appendChild(pulsar("Esquivar", "Esquivar", "esquivar"));
-      tactil.appendChild(pulsar("E", "E: interactuar", "interactuar"));
+      lado.izq.appendChild(mantener("Izquierda", "Moverse a la izquierda", "izq"));
+      lado.izq.appendChild(mantener("Derecha", "Moverse a la derecha", "der"));
+      lado.der.appendChild(pulsar("Saltar", "Saltar", "saltar"));
+      lado.der.appendChild(pulsar("Atacar", "Atacar con el arma activa", "atacar"));
+      lado.der.appendChild(pulsar("Esquivar", "Esquivar", "esquivar"));
+      lado.der.appendChild(pulsar("E", "E: interactuar", "interactuar"));
       const cambiarArma = boton(doc, "Arma", "Cambiar de arma", () => motor.cambiarArmaCiclica());
-      tactil.appendChild(cambiarArma);
-      tactil.appendChild(boton(doc, "||", "Pausa (||)", () => manejarPausa()));
+      lado.der.appendChild(cambiarArma);
+      // Consumibles (AV-01): las mismas acciones que Q y R.
+      lado.der.appendChild(pulsar("Curar", "Curar: usar una curación", "curar"));
+      lado.der.appendChild(pulsar("Bomba", "Bomba: lanzar una bomba", "bomba"));
+      lado.der.appendChild(boton(doc, "||", "Pausa (||)", () => manejarPausa()));
       escenario.appendChild(tactil);
     }
 
@@ -2215,6 +2853,10 @@
     const grupoPausa = crearEl(doc, "div", "av-grupo");
     grupoPausa.appendChild(boton(doc, "Reanudar", "Reanudar la partida", () => motor.ponerPausa(false)));
     grupoPausa.appendChild(boton(doc, "Controles", "Ver los controles", () => motor.verControles()));
+    // Con la partida en la fase 3D, la pausa también vuelve a ella (D17): tras caer o salir no hace falta ir a la fogata.
+    const boton3dPausa = boton(doc, "Volver a la fase 3D", "Volver a la fase 3D desde la pausa", () => motor.volverA3dDesdePausa());
+    boton3dPausa.style.display = "none";
+    grupoPausa.appendChild(boton3dPausa);
     grupoPausa.appendChild(boton(doc, "Salir", "Salir de la aventura", () => {
       if (typeof op.onSalir === "function") op.onSalir();
     }));
@@ -2286,6 +2928,33 @@
       botonesCompra[arma] = comprar;
     }
     escenario.appendChild(panelFogata);
+
+    // Resumen de la partida ganada (DEC-6, G5-07): tras el cuadro final. Epílogo (la pregunta del final) y Volver al
+    // título. El enlace de registro de la página se coloca en su hueco (av-resumen-registro).
+    const panelResumen = crearEl(doc, "div", "av-panel av-resumen");
+    panelResumen.setAttribute("role", "dialog");
+    panelResumen.setAttribute("aria-label", "Resumen de la partida");
+    panelResumen.setAttribute("tabindex", "-1");
+    panelResumen.appendChild(crearEl(doc, "h2", "av-h", "Victoria"));
+    const listaResumen = crearEl(doc, "dl", "av-leyenda-lista");
+    panelResumen.appendChild(listaResumen);
+    const epilogoTexto = crearEl(doc, "p", "av-epilogo", "");
+    epilogoTexto.style.display = "none";
+    panelResumen.appendChild(epilogoTexto);
+    const grupoResumen = crearEl(doc, "div", "av-grupo");
+    const botonEpilogo = boton(doc, "Epílogo", "Epílogo: la pregunta que queda", () => {
+      epilogoTexto.style.display = "block";
+      fijarAtributo(botonEpilogo, "aria-expanded", true);
+    });
+    fijarAtributo(botonEpilogo, "aria-expanded", false);
+    const botonTitulo = boton(doc, "Volver al título", "Volver al título", () => {
+      if (typeof op.onSalir === "function") op.onSalir();
+    });
+    grupoResumen.appendChild(botonEpilogo);
+    grupoResumen.appendChild(botonTitulo);
+    panelResumen.appendChild(grupoResumen);
+    panelResumen.appendChild(crearEl(doc, "div", "av-resumen-registro"));
+    escenario.appendChild(panelResumen);
     raiz.appendChild(escenario);
 
     // Contenedor de la fase 3D (Ceniza3D se monta aquí; el escenario 2D se oculta).
@@ -2330,7 +2999,10 @@
     }
     leyendaCaja.appendChild(leyendaLista);
     leyendaCaja.appendChild(crearEl(doc, "p", "av-leyenda-nota",
-      conTacto ? "Toca Entendido para seguir." : "Enter, Espacio o Escape cierran esta lista."));
+      // Las teclas se leen por posición física (e.code, G5-05): en AZERTY u otras distribuciones, la tecla que salta
+      // está donde la W de un teclado QWERTY. Se dice aquí para que la lista no confunda.
+      conTacto ? "Toca Entendido para seguir." :
+        "Las teclas van por su posición en un teclado QWERTY. Enter, Espacio o Escape cierran esta lista."));
     const leyendaPie = crearEl(doc, "div", "av-historia-pie");
     const botonEntendido = boton(doc, "Entendido", "Entendido: cerrar los controles", () => motor.cerrarLeyenda());
     leyendaPie.appendChild(botonEntendido);
@@ -2356,13 +3028,19 @@
       const anchoVida = (clamp(p.vida / r.vidaMax, 0, 1) * 100).toFixed(1) + "%";
       if (vidaRelleno.style.width !== anchoVida) vidaRelleno.style.width = anchoVida;
       fijarTexto(vidaTexto, "Vida " + p.vida + " / " + r.vidaMax);
-      fijarTexto(nivelTexto, "Nivel " + r.nivel + " · XP " + r.xp +
-        (r.xpSiguiente !== null ? " / " + r.xpSiguiente : ""));
+      // Puntos libres a la vista (AV-06): se gastan en una fogata.
+      fijarTexto(nivelTexto, "Nivel " + r.nivel + (r.puntosLibres > 0 ? " (+" + r.puntosLibres + " puntos)" : "") +
+        " · XP " + r.xp + (r.xpSiguiente !== null ? " / " + r.xpSiguiente : ""));
       fijarTexto(nucleosTexto, "Núcleos " + p.nucleos +
         (p.nucleosSala > 0 ? " (+" + p.nucleosSala + " sin consolidar)" : ""));
       fijarTexto(chatarraTexto, "Chatarra " + p.chatarra);
       fijarTexto(zonaTexto, "Zona " + r.zona + " · " + M.salaPorId(p.sala).nombre);
+      const c = p.consumibles || { curacion: 0, bomba: 0 };
+      fijarTexto(consumiblesTexto, conTacto
+        ? "Curaciones " + c.curacion + " · Bombas " + c.bomba
+        : "Curaciones (Q) " + c.curacion + " · Bombas (R) " + c.bomba);
       const arma = motor.arma();
+      fijarTexto(armaTexto, arma ? "Arma: " + NOMBRE_ARMA[arma] : "");
       ARMAS_2D.forEach((a, i) => {
         const libre = p.armas.includes(a);
         const b = botonesArma[a];
@@ -2427,19 +3105,50 @@
     }
 
     ui.hud = actualizarHud;
+    // Los paneles de fogata, pausa y resumen van debajo de la escena, dentro del contenedor desplazable (#aventura):
+    // con la escena entera en la ventana quedaban por debajo del borde visible (a 1280x720 el de fogata empezaba en
+    // y 691 y el resumen en 720, sin desplazar). Al abrirse, el contenedor se desplaza lo justo para verlos
+    // (scrollIntoView «nearest»: si el panel cabe, entero; si no, desde arriba). El resumen se alinea arriba
+    // («start»). Si después cambia el tamaño del panel (la página añade al resumen el enlace de registro 0,9 s más
+    // tarde) o el de la escena (en horizontal el lienzo se reajusta a --av-hud-alto al volver de la 3D), el panel
+    // abierto se vuelve a alinear (realinearPanel, desde los ResizeObserver): a 844x390 el resumen quedaba 10-18 px
+    // bajo el borde. Al cerrarse, el contenedor vuelve adonde estaba.
+    let desplazamientoPrevio = null;
+    let panelALaVista = null;   // { panel, bloque } del último panel desplazado a la vista
+    function verPanel(panel, bloque) {
+      const c = op.contenedor;
+      if (desplazamientoPrevio === null && c && typeof c.scrollTop === "number") desplazamientoPrevio = c.scrollTop;
+      panelALaVista = { panel, bloque: bloque || "nearest" };
+      realinearPanel();
+    }
+    function realinearPanel() {
+      if (!panelALaVista || panelALaVista.panel.style.display !== "block") return;
+      if (typeof panelALaVista.panel.scrollIntoView === "function") {
+        panelALaVista.panel.scrollIntoView({ block: panelALaVista.bloque, inline: "nearest" });
+      }
+    }
+    function devolverEscena() {
+      const c = op.contenedor;
+      if (desplazamientoPrevio !== null && c && typeof c.scrollTop === "number") c.scrollTop = desplazamientoPrevio;
+      desplazamientoPrevio = null;
+      panelALaVista = null;
+    }
     // Foco del panel de fogata: al abrirse pasa al propio panel, para que el lector anuncie «Fogata». Se enfoca el
     // panel y no un botón, para que Espacio o Enter no activen «Descansar» sin querer. Al cerrarse, si el foco
     // estaba dentro, vuelve al elemento que lo tenía (o al lienzo).
     let focoFogata = null;
     ui.fogata = (abierta) => {
       if (abierta) {
-        if (panelFogata.style.display !== "block") focoFogata = doc.activeElement || null;
+        const nuevo = panelFogata.style.display !== "block";
+        if (nuevo) focoFogata = doc.activeElement || null;
         panelFogata.style.display = "block";
         refrescarFogata();
+        if (nuevo) verPanel(panelFogata);
         panelFogata.focus({ preventScroll: true });
         return;
       }
       const dentro = estaDentro(panelFogata, doc.activeElement);
+      if (panelFogata.style.display === "block") devolverEscena();
       panelFogata.style.display = "none";
       cerrarPersonaje();
       const previo = focoFogata;
@@ -2453,8 +3162,41 @@
       // El panel de pausa no mueve el foco al abrirse (ver panelPausa). Al cerrarse, si el foco estaba en él
       // (por ejemplo, en Reanudar), vuelve al lienzo para no perderse en la página.
       const dentro = !abierta && estaDentro(panelPausa, doc.activeElement);
+      const estaba = panelPausa.style.display === "block";
       panelPausa.style.display = abierta ? "block" : "none";
+      if (abierta) boton3dPausa.style.display = motor.partida().faseActual === "3d" ? "inline-block" : "none";
+      if (abierta && !estaba) verPanel(panelPausa);
+      if (!abierta && estaba) devolverEscena();
       if (dentro) canvas.focus();
+    };
+    // Resumen de la victoria: se rellena, se muestra y recibe el foco (el lector anuncia «Resumen de la partida»).
+    ui.resumen = (datos) => {
+      if (!datos) {
+        if (panelResumen.style.display === "block") devolverEscena();
+        panelResumen.style.display = "none";
+        return;
+      }
+      listaResumen.textContent = "";
+      const filas = [
+        ["Tiempo", formatoTiempo(datos.tiempo)],
+        ["Bajas", datos.bajas2d + " en la aventura y " + datos.jefes + (datos.jefes === 1 ? " jefe" : " jefes") +
+          " · " + datos.bajas3d + " en la fase 3D (todos los intentos) y el Coloso"],
+        ["Arma favorita", (datos.arma2d || "ninguna") + " en la aventura · " + (datos.arma3d || "ninguna") + " en la fase 3D"],
+        ["Logro", "Nivel " + datos.nivel + " con " + datos.xp + " XP" +
+          (datos.muertes > 0 ? " · " + datos.muertes + (datos.muertes === 1 ? " caída" : " caídas") : " · sin caer ni una vez")],
+      ];
+      for (const [k, v] of filas) {
+        listaResumen.appendChild(crearEl(doc, "dt", null, k));
+        listaResumen.appendChild(crearEl(doc, "dd", null, v));
+      }
+      epilogoTexto.textContent = datos.epilogo;
+      epilogoTexto.style.display = "none";
+      fijarAtributo(botonEpilogo, "aria-expanded", false);
+      panelPausa.style.display = "none";
+      panelFogata.style.display = "none";
+      panelResumen.style.display = "block";
+      verPanel(panelResumen, "start");
+      panelResumen.focus({ preventScroll: true });
     };
     // Foco del cuadro de controles: como el de historia, vuelve al elemento que lo tenía al cerrarse.
     let focoLeyenda = null;
@@ -2498,7 +3240,17 @@
 
     // ----------------------------------------------------------------- teclado
     // Las teclas se ignoran dentro de campos de texto (el nombre del personaje, por ejemplo).
+    // Se leen por posición física (e.code, CTL-12), como la arena y la fase 3D: en AZERTY, la tecla de la W (la Z)
+    // salta y Mayús+1 cambia de arma. Sin e.code (eventos sintéticos) se usa e.key.
+    const CODIGOS_NOMBRADOS = Object.freeze({
+      Space: " ", Enter: "enter", NumpadEnter: "enter", Escape: "escape", Tab: "tab",
+      ArrowLeft: "arrowleft", ArrowRight: "arrowright", ArrowUp: "arrowup", ArrowDown: "arrowdown",
+    });
     function claveDe(e) {
+      const c = String(e.code || "");
+      if (/^Key[A-Z]$/.test(c)) return c.slice(3).toLowerCase();
+      if (/^(Digit|Numpad)[0-9]$/.test(c)) return c.slice(-1);
+      if (Object.prototype.hasOwnProperty.call(CODIGOS_NOMBRADOS, c)) return CODIGOS_NOMBRADOS[c];
       const k = String(e.key || "");
       return k === " " ? " " : k.toLowerCase();
     }
@@ -2520,10 +3272,12 @@
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const k = claveDe(e);
       const prevenir = () => { if (typeof e.preventDefault === "function") e.preventDefault(); };
-      if (k === "tab" && (motor.modo() === "fogata" || motor.modo() === "pausa")) {
-        // Fogata y pausa son paneles modales: el Tabulador da vuelta entre sus botones y no sale a la página de debajo.
-        const panel = motor.modo() === "fogata" ? panelFogata : panelPausa;
-        const botones = Array.from(panel.querySelectorAll("button:not([disabled])"));
+      const enResumen = motor.modo() === "victoria" && panelResumen.style.display === "block";
+      if (k === "tab" && (motor.modo() === "fogata" || motor.modo() === "pausa" || enResumen)) {
+        // Fogata, pausa y resumen son paneles modales: el Tabulador da vuelta entre sus botones (y el enlace de registro
+        // del resumen) y no sale a la página de debajo.
+        const panel = motor.modo() === "fogata" ? panelFogata : motor.modo() === "pausa" ? panelPausa : panelResumen;
+        const botones = Array.from(panel.querySelectorAll("button:not([disabled]), a[href]"));
         prevenir();
         if (botones.length === 0) { panel.focus({ preventScroll: true }); return; }
         const i = botones.indexOf(doc.activeElement);
@@ -2545,6 +3299,12 @@
         }
         // Enter y Espacio mantenidos no deben repetir el clic del botón.
         if ((k === "enter" || k === " ") && e.repeat) prevenir();
+        return;
+      }
+      if (motor.modo() === "victoria" && (k === "escape" || k === "p")) {
+        // Resumen de la victoria: Escape y P no pausan nada; llevan el foco a «Volver al título».
+        prevenir();
+        if (panelResumen.style.display === "block") botonTitulo.focus();
         return;
       }
       if (k === "escape" || k === "p") {
@@ -2582,6 +3342,8 @@
       else if (k === "j") { if (!e.repeat) en.atacar = true; prevenir(); }
       else if (k === "k") { if (!e.repeat) en.esquivar = true; prevenir(); }
       else if (k === "e") { if (!e.repeat) en.interactuar = true; prevenir(); }
+      else if (k === "q") { if (!e.repeat) en.curar = true; prevenir(); }
+      else if (k === "r") { if (!e.repeat) en.bomba = true; prevenir(); }
       else if (TECLA_ARMA[k]) en.arma = TECLA_ARMA[k];
     }
 
@@ -2597,14 +3359,34 @@
     }
 
     // Al perder el foco de la ventana no llega el keyup de lo que estaba pulsado: se sueltan las direcciones
-    // y se pausa, igual que la fase 3D y la arena (shooter3d.js y docs/index.html).
+    // y se pausa. La fase 3D (shooter3d.js) y la arena (docs/index.html, CTL-05) también sueltan sus teclas al perder
+    // el foco.
     const ventana = doc.defaultView || globalThis;
     const alPerderFoco = () => {
       motor.entrada.izq = false;
       motor.entrada.der = false;
-      motor.ponerPausa(true);
+      motor.pausarAlPerderFoco();
     };
     if (typeof ventana.addEventListener === "function") ventana.addEventListener("blur", alPerderFoco);
+
+    // Horizontal compacto (CTL-02): el lienzo deja sitio a lo que va debajo (HUD, aviso y pista). Su alto se mide y
+    // se pasa al CSS en --av-hud-alto; el lienzo mide calc(100dvh - --av-hud-alto - 24px) y conserva el 16:9.
+    function medirHud() {
+      if (typeof canvas.getBoundingClientRect !== "function" || !raiz.style || typeof raiz.style.setProperty !== "function") return;
+      const abajo = pistaLinea.getBoundingClientRect().bottom - canvas.getBoundingClientRect().bottom;
+      if (Number.isFinite(abajo) && abajo > 0) raiz.style.setProperty("--av-hud-alto", Math.ceil(abajo + 2) + "px");
+    }
+    let observadorHud = null;
+    let observadorPaneles = null;
+    if (typeof ventana.ResizeObserver === "function") {
+      observadorHud = new ventana.ResizeObserver(medirHud);
+      for (const el of [hud, mensaje, pistaLinea]) observadorHud.observe(el);
+      // El lienzo y los paneles: si cambian de tamaño con un panel abierto, el panel vuelve a la vista.
+      observadorPaneles = new ventana.ResizeObserver(realinearPanel);
+      for (const el of [canvas, panelPausa, panelFogata, panelResumen]) observadorPaneles.observe(el);
+    }
+    if (typeof ventana.addEventListener === "function") ventana.addEventListener("resize", medirHud);
+    medirHud();
 
     // ----------------------------------------------------------------- bucle de pantalla
     let destruido = false;
@@ -2622,8 +3404,10 @@
     function cuadro(t) {
       if (destruido) return;
       if (ultimo === null) ultimo = t;
-      acumulado += clamp((t - ultimo) / 1000, 0, TOPE_FRAME);
+      const dt = clamp((t - ultimo) / 1000, 0, TOPE_FRAME);
+      acumulado += dt;
       ultimo = t;
+      motor.avanzarEspera(dt);   // final de un intento 3D (D17): corre aunque la simulación 2D esté congelada
       while (acumulado >= PASO) {
         if (motor.modoCongelado()) {
           acumulado = 0;
@@ -2654,6 +3438,7 @@
       avanzar: (segundos) => motor.avanzar(segundos),
       entrarSala: (salaId) => motor.intentarCruzar(salaId),
       matarEnemigosDeSala: () => motor.matarEnemigosDeSala(),
+      preparar: (datos) => motor.prepararPrueba(datos),
       vencerJefe: (jefeId) => {
         try {
           motor.derrotarJefe(jefeId);
@@ -2684,7 +3469,12 @@
           doc.removeEventListener("keydown", alTeclaBajar);
           doc.removeEventListener("keyup", alTeclaSubir);
         }
-        if (typeof ventana.removeEventListener === "function") ventana.removeEventListener("blur", alPerderFoco);
+        if (typeof ventana.removeEventListener === "function") {
+          ventana.removeEventListener("blur", alPerderFoco);
+          ventana.removeEventListener("resize", medirHud);
+        }
+        if (observadorHud) observadorHud.disconnect();
+        if (observadorPaneles) observadorPaneles.disconnect();
         cerrarPersonaje();
         motor.destruir();
         try {
@@ -2701,5 +3491,7 @@
     return control;
   }
 
-  globalThis.CenizaAventuraUI = Object.freeze({ montar, VERSION });
+  // FISICA, VIAJERO y PASO se exponen (solo lectura) para la prueba de alcance de plataformas (mundo.test.mjs), y
+  // dibujarFogata y dibujarViajero (dibujo puro: no tocan la partida) para sus pruebas (aventura-ui.smoke.mjs).
+  globalThis.CenizaAventuraUI = Object.freeze({ montar, VERSION, FISICA, VIAJERO, PASO, dibujarFogata, dibujarViajero });
 })();

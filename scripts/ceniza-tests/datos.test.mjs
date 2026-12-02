@@ -119,7 +119,8 @@ test("costos de forja crecientes y con la fórmula del contrato (CA-08)", () => 
   assert.throws(() => D.costoForja(5), esError("RangeError"));
 });
 
-// Tabla 7.3 de docs/ceniza-diseno.md (maestría 0 a 3), con los decimales del documento.
+// Tabla 7.3 de docs/ceniza-diseno.md (maestría 0 a 3), con los decimales del documento. Columnas del arco con la
+// cadencia base de 0,165 s (DEC-4: antes 0,23; solo cambia la maestría 0, en las demás manda el tope).
 const redondear = (x, decimales) => Math.round(x * 10 ** decimales) / 10 ** decimales;
 const porcentaje = (parte, total) => redondear((100 * parte) / total, 1);
 const TABLA_7_3 = {
@@ -128,11 +129,11 @@ const TABLA_7_3 = {
   cicloDano: [63, 68, 76, 82],
   dpsHoja: [68.48, 73.91, 82.61, 89.13],
   topeArco: [65.05, 70.22, 78.48, 84.67],
-  arcoSinTopeDps: [39.13, 86.96, 143.48, 156.52],
-  arcoSinTopePorc: [57.1, 117.6, 173.7, 175.6],
-  cooldownTope: [0.23, 0.285, 0.421, 0.426],
-  arcoTopeDps: [39.13, 70.18, 78.38, 84.51],
-  arcoTopePorc: [57.1, 94.9, 94.9, 94.8],
+  arcoSinTopeDps: [54.55, 121.21, 200, 218.18],
+  arcoSinTopePorc: [79.7, 164, 242.1, 244.8],
+  cooldownTope: [0.165, 0.285, 0.421, 0.426],
+  arcoTopeDps: [54.55, 70.18, 78.38, 84.51],
+  arcoTopePorc: [79.7, 94.9, 94.9, 94.8],
 };
 
 test("hoja (tabla 7.3): combo 14, 14, 22 y onda 13 con maestría; ciclo de 0,92 s", () => {
@@ -154,12 +155,12 @@ test("arco sin tope (tabla 7.3, columnas actuales): supera el 95 % desde maestr�
   }
 });
 
-test("arco con tope (tabla 7.3): cooldown 0,230 / 0,285 / 0,421 / 0,426 (CA-04)", () => {
+test("arco con tope (tabla 7.3): cooldown 0,165 / 0,285 / 0,421 / 0,426 (CA-04)", () => {
   const cooldowns = [0, 1, 2, 3].map((m) => redondear(D.cooldownArco(m), 3));
   assert.deepEqual(cooldowns, TABLA_7_3.cooldownTope);
 });
 
-test("arco con tope (tabla 7.3): DPS 39,13 / 70,18 / 78,38 / 84,51 y 57,1 / 94,9 / 94,9 / 94,8 % de la hoja", () => {
+test("arco con tope (tabla 7.3): DPS 54,55 / 70,18 / 78,38 / 84,51 y 79,7 / 94,9 / 94,9 / 94,8 % de la hoja", () => {
   for (let m = 0; m <= 3; m++) {
     const arco = D.dpsArma("arco", m);
     assert.equal(redondear(arco, 2), TABLA_7_3.arcoTopeDps[m], `DPS con tope, maestría ${m}`);
@@ -178,8 +179,8 @@ test("tope del 95 %: el DPS del arco nunca supera el 95 % de la hoja con la mism
 
 test("tope a 60 y 120 Hz (docs 7.5): el arco sigue por debajo del 95 % de la hoja", () => {
   const esperado = {
-    60: { hoja: [67.5, 72.86, 81.43, 87.86], arco: [57.1, 91.5, 93.5, 94.6] },
-    120: { hoja: [68.11, 73.51, 82.16, 88.65], arco: [56.6, 93.3, 94.5, 93.7] },
+    60: { hoja: [67.5, 72.86, 81.43, 87.86], arco: [80, 91.5, 93.5, 94.6] },
+    120: { hoja: [68.11, 73.51, 82.16, 88.65], arco: [79.3, 93.3, 94.5, 93.7] },
   };
   for (const hz of [60, 120]) {
     const paso = 1 / hz;
@@ -201,6 +202,28 @@ test("el tope recorta el espaciado de la ráfaga: flechas y daño por flecha no 
   assert.deepEqual([0, 1, 2, 3].map((m) => D.danoPorGolpe("arco", m)), [9, 10, 11, 12]);
   for (let m = 0; m <= 3; m++) assert.ok(D.cooldownArco(m) >= D.ARMAS.arco.cadencia);
   assert.equal(D.cooldownArco(0), D.ARMAS.arco.cadencia, "sin tope activo a maestría 0");
+  assert.equal(D.cooldownArco(0), 0.165, "DEC-4: cadencia base de 0,165 s en maestría 0");
+});
+
+test("DEC-4: con maestría 0 las armas compradas rinden el 68-80 % de la hoja y ninguna pasa del 95 % en ninguna maestría", () => {
+  const hoja = (m) => D.dpsArma("hoja", m);
+  // Martillo con la onda del mismo golpe sobre el mismo blanco (golpe de área + una onda).
+  const martilloConOnda = (m) =>
+    (D.danoPorGolpe("martillo", m) + D.danoGolpe(D.ARMAS.martillo.danoOnda, m)) / D.ARMAS.martillo.cadencia;
+  const base = { arco: D.dpsArma("arco", 0), martillo: D.dpsArma("martillo", 0), lanza: D.dpsArma("lanza", 0) };
+  assert.deepEqual(Object.fromEntries(Object.entries(base).map(([a, v]) => [a, porcentaje(v, hoja(0))])),
+    { arco: 79.7, martillo: 69, lanza: 79.4 });
+  for (const v of Object.values(base)) assert.ok(v >= 0.68 * hoja(0) && v <= 0.8 * hoja(0));
+  for (let m = 0; m <= 3; m++) {
+    for (const [nombre, dps] of [
+      ["arco", D.dpsArma("arco", m)],
+      ["martillo", D.dpsArma("martillo", m)],
+      ["martillo con onda", martilloConOnda(m)],
+      ["lanza", D.dpsArma("lanza", m)],
+    ]) {
+      assert.ok(dps <= 0.95 * hoja(m) + 1e-9, `${nombre}, maestría ${m}: ${porcentaje(dps, hoja(m))} % de la hoja`);
+    }
+  }
 });
 
 // Cuenta atrás de un cooldown por fotogramas, como en el juego (tickTimers): se resta un paso hasta
@@ -230,17 +253,17 @@ test("restarFotograma: 0,25 s son 15 fotogramas a 60 Hz (sin el umbral serían 1
   assert.throws(() => D.restarFotograma(0.1, 0), esError("RangeError"));
 });
 
-test("CA-03 a 60 Hz con los fotogramas del juego (docs 7.5): hoja 56 fotogramas y arco 14, 18, 26, 26", () => {
+test("CA-03 a 60 Hz con los fotogramas del juego (docs 7.5): hoja 56 fotogramas y arco 10, 18, 26, 26", () => {
   const paso = 1 / 60;
   const cicloHoja = D.ARMAS.hoja.cadencias.reduce((s, c) => s + fotogramasHastaCero(c, paso), 0);
   assert.equal(cicloHoja, 56, "ciclo de la hoja: 15 + 15 + 26 fotogramas");
   const framesArco = [0, 1, 2, 3].map((m) => fotogramasHastaCero(D.cooldownArco(m), paso));
-  assert.deepEqual(framesArco, [14, 18, 26, 26]);
+  assert.deepEqual(framesArco, [10, 18, 26, 26]);
   for (let m = 0; m <= 3; m++) {
     const d = plano(D.danoHoja(m));
     const dpsHoja = (d.golpes.reduce((s, x) => s + x, 0) + d.onda) / (cicloHoja * paso);
     const dpsArco = (D.MULTIDISPARO_ARCO[m] * D.danoPorGolpe("arco", m)) / (framesArco[m] * paso);
-    assert.equal(porcentaje(dpsArco, dpsHoja), [57.1, 91.5, 93.5, 94.6][m], `arco a 60 Hz, maestría ${m}`);
+    assert.equal(porcentaje(dpsArco, dpsHoja), [80, 91.5, 93.5, 94.6][m], `arco a 60 Hz, maestría ${m}`);
     assert.ok(dpsArco <= 0.95 * dpsHoja, `CA-03 a 60 Hz, maestría ${m}`);
   }
 });
@@ -260,9 +283,13 @@ test("CA-03 a 60 y 120 Hz con restarFotograma (docs 7.5): el arco queda por deba
 });
 
 test("armas 2D y 3D (tablas 6.1 y 6.2): DPS de referencia y datos de cada arma", () => {
-  assert.equal(redondear(D.dpsArma("arco", 0), 1), 39.1);
-  assert.equal(redondear(D.dpsArma("martillo", 0), 1), 38.9);
-  assert.equal(redondear(D.dpsArma("lanza", 0), 1), 34.8);
+  // DEC-4 (ARM-14, AV-08): arco 0,165 s, martillo 34 y lanza 25 (antes 39,1 / 38,9 / 34,8, el 51-57 % de la hoja).
+  assert.equal(redondear(D.dpsArma("arco", 0), 1), 54.5);
+  assert.equal(redondear(D.dpsArma("martillo", 0), 1), 47.2);
+  assert.equal(redondear(D.dpsArma("lanza", 0), 1), 54.3);
+  assert.equal(D.ARMAS.arco.cadencia, 0.165);
+  assert.equal(D.ARMAS.martillo.dano, 34);
+  assert.equal(D.ARMAS.lanza.dano, 25);
   // Daños de onda y caída del martillo (tabla 6.1): viven en ARMAS y la interfaz los lee de ahí.
   assert.equal(D.ARMAS.martillo.danoOnda, 12);
   assert.equal(D.ARMAS.martillo.danoCaida, 42);
@@ -367,13 +394,15 @@ test("bonos de set: 3 piezas del mismo set activan el bono", () => {
   );
 });
 
-test("tiempos objetivo: 2D 82, 3D 48, total 130", () => {
+test("G6-06 (COL-03, FL-08, BAL-03, EN-12): tiempos: 2D 82 de referencia, 3D 7,6 medido, total 89,6 < 120 (CA-01 no se cumple)", () => {
   const t2d = D.ZONAS.reduce((s, z) => s + z.minutos, 0);
   const t3d = D.SECTORES.reduce((s, z) => s + z.minutos, 0);
   assert.equal(t2d, D.TIEMPOS_OBJETIVO.fase2D);
-  assert.equal(t3d, D.TIEMPOS_OBJETIVO.fase3D);
-  assert.equal(t2d + t3d, D.TIEMPOS_OBJETIVO.total);
-  assert.equal(D.TIEMPOS_OBJETIVO.total, 130);
+  assert.ok(Math.abs(t3d - D.TIEMPOS_OBJETIVO.fase3D) < 1e-9);
+  assert.ok(Math.abs(t2d + t3d - D.TIEMPOS_OBJETIVO.total) < 1e-9);
+  assert.deepEqual(plano(D.SECTORES.map((s) => s.minutos)), [0.5, 0.5, 0.6, 6]);
+  assert.equal(D.TIEMPOS_OBJETIVO.total, 89.6);
+  assert.ok(D.TIEMPOS_OBJETIVO.total < D.TIEMPOS_OBJETIVO.minimoExigido, "CA-01 anotado como no cumplido");
   assert.equal(D.ZONAS.length, 4);
   assert.equal(D.ZONAS[3].jefe, "Guardián de chatarra");
 });

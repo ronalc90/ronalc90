@@ -146,7 +146,7 @@
   const final = congelar({
     victoria: [
       "El coloso cae sobre la arena. Su calor sube sin prisa, como el humo de una hoguera que nadie vuelve a encender.",
-      "Sobre el metal queda tu huella. No apaga la forja ni la alimenta. Ninguna pared guarda el nombre de {nombre}.",
+      "Sobre el metal queda tu huella, que no apaga la forja ni la alimenta. Ninguna pared guarda tu nombre, {nombre}.",
     ],
     pregunta: "¿Se apagó la forja porque se acabó el metal, o porque alguien dejó de querer alimentarla?",
   });

@@ -129,3 +129,41 @@ test("registro: el enlace de la aventura (avUrlRegistro) lo acepta games.mjs con
   const { respuestas, ceniza } = ejecutar(lote);
   casos.forEach((c, i) => comprobarAceptado(c, respuestas.get(i + 1), ceniza));
 });
+
+// avAlGanar (docs/index.html) con su entorno de la página simulado: guardado, control 2D, último resumen 3D y
+// temporizador. FL-14: los segundos del registro son partida.tiempoJugado (toda la 2D y todos los intentos 3D),
+// no el tiempo de la sesión 2D más el último intento 3D.
+test("registro: avAlGanar registra el tiempo jugado acumulado de la partida (FL-14)", () => {
+  const ganar = new Function(
+    "avGuardar", "avMarcarRegistro", "avControl", "av3dUltimo", "avMostrarRegistro", "setTimeout", "clearTimeout",
+    `let avRegTimer = 0;\n${extraerFuncion(html, "avUrlRegistro")}\n${extraerFuncion(html, "avAlGanar")}\nreturn avAlGanar;`
+  );
+  const guardadas = [];
+  const urls = [];
+  const marcas = [];
+  // Sesión 2D actual de 30 s y último intento 3D de 70 s; la partida acumula 2D de sesiones anteriores e
+  // intentos 3D caídos: 1834 s en total.
+  const avAlGanar = ganar(
+    (p) => guardadas.push(p),
+    (pendiente) => marcas.push(pendiente),
+    { estado: () => ({ tiempo: 30, arma: "hoja" }) },
+    { tiempo: 70, arma: "plasma" },
+    (url) => urls.push(url),
+    (fn) => { fn(); return 1; },
+    () => {},
+  );
+  const partida = { jefesVencidos: ["guardian-duna", "centinela-cristal", "forjador", "guardian-chatarra"], nivel: 12, xp: 3400, tiempoJugado: 1834 };
+  avAlGanar(partida);
+  assert.equal(guardadas.length, 1, "guarda la partida ganada");
+  assert.deepEqual(marcas, [false], "el registro deja de estar pendiente: ya se ofrece");
+  assert.equal(urls.length, 1, "muestra el enlace de registro");
+  const stats = statsDelCuerpo(enlace(urls[0]).body);
+  assert.equal(stats.segundos, 1834, "segundos = tiempo jugado de la partida (antes 30 + 70 = 100)");
+  assert.equal(stats.arma, "plasma");
+  assert.equal(stats.victoria, true);
+  const { respuestas, ceniza } = ejecutar([{
+    number: 1, title: enlace(urls[0]).title, body: enlace(urls[0]).body,
+    user: { login: "contrato-tiempo", avatar_url: "https://example.invalid/contrato-tiempo.png" },
+  }]);
+  comprobarAceptado({ origen: "aventura", login: "contrato-tiempo", stats }, respuestas.get(1), ceniza);
+});

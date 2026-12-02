@@ -17,7 +17,8 @@
   const LIMITE_ARCO = 0.95;            // el arco nunca supera el 95 % del DPS de la hoja
   const CRECIMIENTO_MAESTRIA = 0.10;   // +10 % de daño por nivel de maestría (0 a 3)
   const ESCALA_ZONA = 0.2;             // los rangos de modificadores suben un 20 % por zona (5.3)
-  const BONO_SUERTE_RAREZA = 0.03;     // cada punto de suerte sube un 3 % relativo la rareza alta (8.3)
+  const BONO_SUERTE_RAREZA = 0.03;     // cada punto de suerte multiplica por 1,03 el peso de la rareza alta; la
+                                       // probabilidad sube menos al normalizar (10 puntos: +3,6 % a +22,6 %, 8.3)
   const INDICE_RAREZA_ALTA = 2;        // desde "raro" (índice 2 de equipoRarezas) la rareza es alta
   const VERSION_PERSONAJE = 1;         // clave v del personaje y del código de exportación (9.2 y 9.3)
   const PREFIJO_CODIGO = "CENIZA1";    // prefijo del código de exportación (9.3)
@@ -172,20 +173,29 @@
   ]);
 
   const SECTORES = congelar([
-    { id: "S1", nombre: "Pasillo de hielo", minutos: 12, arma: "rifle" },
-    { id: "S2", nombre: "Taller de drones", minutos: 14, arma: "escopeta" },
-    { id: "S3", nombre: "Cabina del coloso", minutos: 12, arma: "plasma" },
-    { id: "COLOSO", nombre: "Coloso final", minutos: 10, arma: null },
+    { id: "S1", nombre: "Pasillo de hielo", minutos: 0.5, arma: "rifle" },
+    { id: "S2", nombre: "Taller de drones", minutos: 0.5, arma: "escopeta" },
+    { id: "S3", nombre: "Cabina del coloso", minutos: 0.6, arma: "plasma" },
+    { id: "COLOSO", nombre: "Coloso final", minutos: 6, arma: null },
   ]);
 
-  // Minutos de referencia a velocidad 1.0. Mínimo exigido 120; lo opcional va aparte.
-  const TIEMPOS_OBJETIVO = congelar({ fase2D: 82, fase3D: 48, total: 130, minimoExigido: 120 });
+  // Minutos a velocidad 1.0 (docs 3.2-3.3). fase2D: referencia de diseño (la 2D no está medida con un bot de ruta).
+  // fase3D: MEDIDO (G6-06; COL-03, FL-08, BAL-03, EN-12): mediana del bot «humano» de la auditoría, 30 semillas,
+  // 2026-12-01 (S1 28,3 s, S2 29,1 s, S3 33,1 s, Coloso 358,1 s), igual que SECTORES aquí y en shooter3d.js.
+  // total = 82 + 7,6 = 89,6 < minimoExigido: CA-01 (≥ 120 min) NO se cumple hoy; alargar la 3D queda fuera de esta
+  // tanda (más tramos o refuerzos). Lo opcional va aparte.
+  const TIEMPOS_OBJETIVO = congelar({ fase2D: 82, fase3D: 7.6, total: 89.6, minimoExigido: 120 });
 
   // ----------------------------------------------------------------- armas y maestría
   // Valores de docs/ceniza-diseno.md, secciones 6.1 y 6.2 (maestría 0, sin filo ni crítico).
   // cadencia: segundos entre golpes o disparos (en el documento, "Cadencia (s)").
   // hoja: combo de 3 golpes; cadencias[k] es la espera tras el golpe k. onda: daño de la onda del golpe 3.
   // arco: cadencia es el cooldown base de la ráfaga; cooldownArco le aplica el tope del 95 %.
+  //   Decisión 4 del dueño (DEC-4, ARM-14, AV-08): las armas compradas rinden ~70-80 % de la hoja en
+  //   maestría 0 y ninguna pasa del 95 % en ninguna maestría. Arco 0,23 -> 0,165 s (10 fotogramas a 60 Hz:
+  //   54,0 DPS, 79 % de la hoja; antes 39,1, 57 %). Con maestría 1 a 3 manda el tope (0,285 / 0,421 /
+  //   0,426 s), así que solo cambia la maestría 0. Martillo 28 -> 34 (47,2 DPS directo, 69 %; con la onda
+  //   sobre el mismo blanco 63,9, 93 %). Lanza 16 -> 25 (54,3 DPS, 79 %).
   // escopeta: dano es por perdigón y perdigones por disparo.
   // plasma: danoArea y radioArea no entran en el DPS directo.
   // martillo: dano es el golpe de área en el suelo; danoCaida, el de la caída desde el aire (docs 6.1).
@@ -196,9 +206,9 @@
   const MULTIDISPARO_ARCO = congelar([1, 2, 3, 3]);
   const ARMAS = congelar({
     hoja: { nombre: "Hoja", tipo: "2d", golpes: [14, 14, 22], cadencias: [0.25, 0.25, 0.42], onda: 13 },
-    arco: { nombre: "Arco", tipo: "2d", dano: 9, cadencia: 0.23, multidisparo: true },
-    martillo: { nombre: "Martillo", tipo: "2d", dano: 28, cadencia: 0.72, danoOnda: 12, danoCaida: 42, danoOndaCaida: 18 },
-    lanza: { nombre: "Lanza", tipo: "2d", dano: 16, cadencia: 0.46 },
+    arco: { nombre: "Arco", tipo: "2d", dano: 9, cadencia: 0.165, multidisparo: true },
+    martillo: { nombre: "Martillo", tipo: "2d", dano: 34, cadencia: 0.72, danoOnda: 12, danoCaida: 42, danoOndaCaida: 18 },
+    lanza: { nombre: "Lanza", tipo: "2d", dano: 25, cadencia: 0.46 },
     rifle: { nombre: "Rifle", tipo: "3d", dano: 18, cadencia: 0.2, rango: 60, sector: "S1" },
     escopeta: { nombre: "Escopeta", tipo: "3d", dano: 10, perdigones: 8, cadencia: 0.9, rango: 14, sector: "S2" },
     plasma: { nombre: "Plasma", tipo: "3d", dano: 45, danoArea: 20, radioArea: 2, cadencia: 0.6, rango: 50, sector: "S3" },
@@ -242,7 +252,7 @@
   // Techo a 3 decimales. La tolerancia de 1e-9 evita que un cociente exacto suba una milésima por coma flotante.
   const techo3 = (x) => Math.ceil(x * 1000 - 1e-9) / 1000;
 
-  // Cooldown de la ráfaga del arco (docs 7.2). No baja de la cadencia base (0,23 s). El tope lo sube hasta
+  // Cooldown de la ráfaga del arco (docs 7.2). No baja de la cadencia base (0,165 s). El tope lo sube hasta
   // que la ráfaga no supere el 95 % del DPS de la hoja con la misma maestría. Se limita el espaciado
   // y no el número de flechas: MULTIDISPARO_ARCO se conserva.
   function cooldownArco(maestria) {

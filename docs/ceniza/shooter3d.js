@@ -16,9 +16,13 @@
 //   opciones.onCaida(r)        Al llegar la vida a 0.
 //   opciones.onSalir(r)        Al elegir Salir en el menú de pausa.
 //   opciones.onXP(n, origen)   Cada vez que se gana XP: dron 5, élite 10, torreta 10, Coloso final 1000.
-//   opciones.prueba            true activa el modo de prueba, como la URL con "prueba=1". Solo entonces existen
+//   opciones.avisoCaida        Texto opcional que el panel «Has caído» muestra bajo el resumen (la aventura lo usa
+//                              para decir que la XP del sector a medias no se conserva). Sin él, no hay aviso.
+//   opciones.prueba            true activa el modo de prueba, como ?prueba=1 en la URL. Solo entonces existen
 //                              control.step y control.vista, no se bloquea el puntero y el giro sigue el cursor.
-//   r (resumen) = { resultado, sector, tiempo, xp, enemigosDerrotados, arma }
+//   r (resumen) = { resultado, sector, tiempo, xp, enemigosDerrotados, arma, bajasPorArma }
+//                 bajasPorArma: { rifle, escopeta, plasma } enemigos comunes vencidos con cada arma (solo lectura; el
+//                 Coloso no cuenta). La aventura lo usa en el resumen de la victoria (arma favorita de la 3D).
 //                 resultado: "victoria" | "caida" | "salida". tiempo en segundos simulados.
 //
 // control.pausar() / control.reanudar() / control.destruir()
@@ -30,15 +34,17 @@
 //                      xp, tiempo, fase, pausado, terminado, resultado }
 //
 // Ceniza3D.ORDEN      ["S1", "S2", "S3", "COLOSO"]
-// Ceniza3D.SECTORES   { id, nombre, minutos, arma, oleadas } de cada sector
+// Ceniza3D.SECTORES   { id, nombre, minutos (medidos, ver DEFINICION), arma, oleadas } de cada sector
 // Ceniza3D.ARMAS      rifle (tecla 1), escopeta (2) y plasma (3)
 // Ceniza3D.version    "0.1.0"
 //
-// Controles: WASD o flechas (moverse), ratón con puntero bloqueado (mirar), clic izquierdo mantenido
-// (disparar), Espacio (saltar), Shift (correr), 1, 2 y 3 (cambiar de arma), R (recargar),
-// Escape o P (pausa). Táctil (solo en pantallas táctiles): joystick flotante en la mitad izquierda
-// para moverse, arrastre en la mitad derecha para mirar, y botones DISPARAR, SALTAR, ARMA (cambia de
-// arma) y || (pausa).
+// Controles: WASD o flechas (moverse), ratón con puntero bloqueado (mirar), clic izquierdo, F o J mantenidos
+// (disparar; cada fuente cuenta por separado), Espacio (saltar, una vez por pulsación), Shift (correr), 1, 2 y 3
+// (cambiar de arma), R (recargar), Escape o P (pausa). Si el navegador rechaza el bloqueo del puntero, la partida
+// vuelve a la pausa con un aviso. Táctil (con puntero táctil, o tras el primer toque; un ratón la oculta): joystick
+// flotante en la mitad izquierda para moverse, arrastre en la mitad derecha (o sobre DISPARAR) para mirar, y botones
+// DISPARAR, SALTAR, RECARGAR, ARMA (cambia de arma) y || (pausa). Al gastar la última bala el arma recarga sola.
+// La raíz ocupa todo el contenedor; la cámara mide la raíz y usa FOV Hor+ en pantallas estrechas (fovVertical).
 
 (function () {
   "use strict";
@@ -63,6 +69,51 @@
   const COLOSO_Z = -16;
   const COLOSO_Y = 4.8;
   const PV_FASE = Object.freeze([0, 6000, 7000, 7000]);   // índice = fase del Coloso (1 a 3)
+  const PV_BRAZO = 3500;
+  const BRAZO_AL_POOL = 0.75;        // fase 2: el daño a un brazo resta el 75 % del pool (el brazo pierde el 100 %)
+  const OJO_F2_MULT = 2;             // fase 2: el ojo recibe el doble con la ventana abierta
+  const AREA_PARTES_COLOSO = 2;      // el área del plasma toca como máximo 2 partes del Coloso (con la directa)
+  const VIDA_BALA = 4;               // segundos de vuelo de una bala enemiga
+  const VIDA_MISIL = 6;              // misiles guiados del Coloso: 54 m a 9 m/s, más que el diámetro de la arena
+  const RADIO_VIAJERO = 0.35;        // radio del viajero para chocar con columnas y con el Coloso
+  const RADIO_COLUMNA_PASILLO = 0.6;
+  const RADIO_COLUMNA_ARENA = 1.1;
+  const ALTO_COLUMNA_PASILLO = 5;
+  const RADIO_CUERPO_COLOSO = 3.2;
+  const PREP_GOLPE = 0.35;           // asalto y élite se detienen este tiempo antes de golpear
+  const MARGEN_GOLPE = 0.3;          // el golpe acierta si el viajero sigue a menos de rango + margen
+  const PREP_CARGA = 0.6;            // el élite se detiene este tiempo antes de cargar
+  const TRAS_CARGA = 1.2;            // pausa del golpe del élite después de una carga
+  const INACTIVO_APARICION = 0.8;    // segundos que un enemigo recién aparecido pasa sin moverse ni atacar
+  const SEPARACION = 0.4;            // hueco mínimo entre dos enemigos (además de sus radios)
+  const TRAS_LINEA = 1;              // durante una oleada, el viajero no vuelve más de 1 m tras la línea de entrada
+  // Balance medido con los bots de la auditoría (docs/ceniza-diseno.md, 11; registro de calibración del plan).
+  const VEL_EXPLORADOR = 2.4;        // m/s de la órbita del explorador (eran 3,2: con sus cambios de sentido no se podía seguir)
+  const VEL_ASALTO = 4.0;            // m/s: por debajo de andar (4,2), así el viajero puede apartarse
+  const MAX_ATACANTES = 3;           // asaltos y élites que pueden prepararse o golpear a la vez
+  const ANILLO_ESPERA_MIN = 3;       // el resto espera su turno a 3-4 m del viajero
+  const ANILLO_ESPERA_MAX = 4;
+  const RETRASO_TORRETA_S2 = 1;      // S2: la primera ráfaga de cada torreta llega 1 s más tarde
+  const PLASMA_ESCUDO_MULT = 2;      // el plasma gasta el escudo del élite al doble
+  const ESCOPETA_TORRETA_MULT = 1.5; // la escopeta hace x1,5 a las torretas
+  const VEL_BARRIDO = 18;            // m/s de las balas del barrido del Coloso
+  const ADELANTO_BARRIDO = 0.6;      // el barrido apunta al 60 % del adelanto exacto (velocidad del viajero x vuelo)
+  const BARRIDO_F2 = 6;              // fase 2: además de los misiles, un barrido cada 6 s...
+  const DESFASE_BARRIDO_F2 = 1.5;    // ...1,5 s después de cada par de misiles
+  const AVISO_PULSO = 1.5;           // s de aviso del pulso del Coloso en el suelo (eran 1,2)
+  const CICLO_F3 = 3.0;              // s entre ataques de la fase 3, antes del x1,25 (eran 2,5)
+  const BOTIQUIN_ARENA_X = 8;        // arena: un botiquín en (±8; 4) que, al recogerlo, vuelve a salir al otro lado...
+  const BOTIQUIN_ARENA_Z = 4;
+  const BOTIQUIN_ARENA_CADA = 60;    // ...60 s después (con 45 s el bot humano ganaba el 81 %)
+  // Un residuo de coma flotante menor que 1e-9 s cuenta como cero (igual que restarFotograma de datos.js).
+  // Sin el umbral, 0,2 - 12 · (1/60) = 1e-17 > 0 y la cadencia de 0,2 s tardaría 13 fotogramas en vez de 12.
+  const UMBRAL_FOTOGRAMA = 1e-9;
+  // Pantalla y HUD (no cambian la simulación).
+  const FOV_VERTICAL = 72;           // grados de FOV vertical en pantallas anchas
+  const FOV_HORIZONTAL_MIN = 90;     // Hor+: en pantallas estrechas (vertical) se garantizan 90° en horizontal
+  const FOV_VERTICAL_MAX = 140;      // tope para aspectos absurdos
+  const MENSAJE_MIN = 1;             // s que se ve un mensaje antes de dejar paso al siguiente de la cola
+  const MENSAJES_EN_COLA = 4;
   const ARMAS_ORDEN = Object.freeze(["rifle", "escopeta", "plasma"]);
   const TECLAS_ARMA = Object.freeze({
     Digit1: "rifle", Digit2: "escopeta", Digit3: "plasma",
@@ -97,18 +148,22 @@
   });
 
   // Sectores y oleadas (11.1). oleadas[k] es la composición de la oleada del tramo k+1.
+  // minutos: duración MEDIDA (G6-06; COL-03, FL-08, BAL-03, EN-12), no un objetivo: mediana de las partidas
+  // superadas del bot «humano» de la auditoría (30 semillas, sector aislado, 2026-12-01) redondeada a 0,1 min:
+  // S1 28,3 s, S2 29,1 s, S3 33,1 s y Coloso 358,1 s. La tabla anterior (12/14/12/10, 48 min) no se cumplía.
   const DEFINICION = congelar([
     {
-      id: "S1", nombre: "Pasillo de hielo", minutos: 12, arma: "rifle",
+      id: "S1", nombre: "Pasillo de hielo", minutos: 0.5, arma: "rifle",
       ambiente: { cielo: 0xbfdcee, suelo: 0x7f9bb3, niebla: 0xc6e2f2, piso: 0xdcecf5, pared: 0x9cc3dc, columna: 0xeaf6ff, acento: 0x7fd1ff },
       oleadas: [
         [{ tipo: "explorador", n: 4 }],
         [{ tipo: "explorador", n: 4 }, { tipo: "asalto", n: 2 }],
-        [{ tipo: "asalto", n: 6 }, { tipo: "explorador", n: 2 }],
+        // 4 de asalto (eran 6): con la correa cerrada llegan todos al viajero; con 6, el novato caía aquí (G2).
+        [{ tipo: "asalto", n: 4 }, { tipo: "explorador", n: 2 }],
       ],
     },
     {
-      id: "S2", nombre: "Taller de drones", minutos: 14, arma: "escopeta",
+      id: "S2", nombre: "Taller de drones", minutos: 0.5, arma: "escopeta",
       ambiente: { cielo: 0x3c4150, suelo: 0x20232b, niebla: 0x3a3f4b, piso: 0x5a5e68, pared: 0x7b6a58, columna: 0xb07a3a, acento: 0xffb347 },
       oleadas: [
         [{ tipo: "explorador", n: 3 }, { tipo: "torreta", n: 1 }],
@@ -117,7 +172,7 @@
       ],
     },
     {
-      id: "S3", nombre: "Cabina del coloso", minutos: 12, arma: "plasma",
+      id: "S3", nombre: "Cabina del coloso", minutos: 0.6, arma: "plasma",
       ambiente: { cielo: 0x2a0e12, suelo: 0x1a0708, niebla: 0x2a0e12, piso: 0x3a1b1b, pared: 0x5a2a2a, columna: 0x8a2b2b, acento: 0xff5a3c },
       oleadas: [
         [{ tipo: "elite", n: 1 }, { tipo: "asalto", n: 3 }],
@@ -125,7 +180,7 @@
       ],
     },
     {
-      id: "COLOSO", nombre: "Coloso final", minutos: 10, arma: null,
+      id: "COLOSO", nombre: "Coloso final", minutos: 6, arma: null,
       ambiente: { cielo: 0x140f1e, suelo: 0x2b2140, niebla: 0x140f1e, piso: 0x2b2140, pared: 0x2b2140, columna: 0x5a4a7a, acento: 0x9c7cff },
       oleadas: [],
     },
@@ -135,7 +190,8 @@
 
   // Enemigos (11.2). altura: altura del centro de la figura; radio: esfera de impacto.
   const TIPOS = congelar({
-    explorador: { nombre: "Dron explorador", vida: 40, xp: 5, radio: 0.7, altura: 2.2, color: 0x7fd1ff },
+    // Explorador con 36 de vida (eran 40): cae con 2 disparos de rifle.
+    explorador: { nombre: "Dron explorador", vida: 36, xp: 5, radio: 0.7, altura: 2.2, color: 0x7fd1ff },
     asalto: { nombre: "Dron de asalto", vida: 90, xp: 5, radio: 0.9, altura: 0.9, color: 0xff8a4c },
     torreta: { nombre: "Torreta", vida: 150, xp: 10, radio: 1.0, altura: 1.6, color: 0x8a8f99 },
     elite: { nombre: "Guardián de cabina", vida: 400, escudo: 150, xp: 10, radio: 1.3, altura: 1.2, color: 0x9c6cff },
@@ -168,6 +224,29 @@
     return px * px + py * py + pz * pz <= r * r;
   }
 
+  // Descuenta un fotograma a un temporizador (segundos). Copia local de restarFotograma (datos.js): un resto menor
+  // que UMBRAL_FOTOGRAMA cuenta como cero. Nunca devuelve negativos.
+  function restar(t, dt) {
+    const resto = t - dt;
+    return resto < UMBRAL_FOTOGRAMA ? 0 : resto;
+  }
+
+  // ¿Cuánto avanza el segmento a→b (fracción de 0 a 1) en el plano x/z hasta tocar un círculo (c, r)? Infinity si no
+  // lo toca. Si a ya está dentro del círculo, 0.
+  function cruceCirculo(ax, az, bx, bz, cx, cz, r) {
+    const dx = bx - ax, dz = bz - az;
+    const fx = ax - cx, fz = az - cz;
+    const c = fx * fx + fz * fz - r * r;
+    if (c <= 0) return 0;
+    const a = dx * dx + dz * dz;
+    if (a <= 0) return Infinity;
+    const b = 2 * (fx * dx + fz * dz);
+    const disc = b * b - 4 * a * c;
+    if (disc < 0) return Infinity;
+    const t = (-b - Math.sqrt(disc)) / (2 * a);
+    return t >= 0 && t <= 1 ? t : Infinity;
+  }
+
   // Generador pseudoaleatorio (mulberry32). Sin semilla entera usa Math.random una vez.
   function crearRng(semilla) {
     let x = Number.isInteger(semilla) ? semilla >>> 0 : Math.floor(Math.random() * 4294967296) >>> 0;
@@ -183,15 +262,25 @@
   // Id del puntero de un evento (0 si el navegador no lo da).
   const idPuntero = function (ev) { return ev && ev.pointerId !== undefined ? ev.pointerId : 0; };
 
-  // ¿La entrada principal es táctil o hay toques posibles? Sin window.matchMedia ni navigator, no.
+  // ¿La entrada principal es táctil? Solo con «pointer: coarse» (móvil o tableta). Un portátil con pantalla táctil
+  // (maxTouchPoints > 0 pero puntero fino) no la muestra hasta el primer toque real (alPunteroVentana).
   function esPantallaTactil() {
     try {
-      if (typeof window !== "undefined" && typeof window.matchMedia === "function" &&
-        window.matchMedia("(pointer: coarse)").matches) return true;
+      return typeof window !== "undefined" && typeof window.matchMedia === "function" &&
+        window.matchMedia("(pointer: coarse)").matches;
     } catch (err) {
-      // Sin matchMedia usable: se mira navigator.
+      return false;
     }
-    return typeof navigator !== "undefined" && !!navigator && navigator.maxTouchPoints > 0;
+  }
+
+  // FOV vertical (grados) para un aspecto ancho/alto. Hor+: nunca menos de FOV_HORIZONTAL_MIN en horizontal (en
+  // vertical, 390x844, da 130° vertical y 90° horizontal); en pantallas anchas, FOV_VERTICAL (72°). El cambio de
+  // régimen es continuo (aspecto 1,376, donde los dos dan 72° vertical y 90° horizontal).
+  function fovVertical(aspecto) {
+    if (!(aspecto > 0)) return FOV_VERTICAL;
+    const medioH = (FOV_HORIZONTAL_MIN / 2) * Math.PI / 180;
+    const desdeHorizontal = 2 * Math.atan(Math.tan(medioH) / aspecto) * 180 / Math.PI;
+    return Math.min(FOV_VERTICAL_MAX, Math.max(FOV_VERTICAL, desdeHorizontal));
   }
 
   // Bonos del personaje, saneados. La armadura queda entre 0 y ARMADURA_MAX.
@@ -206,12 +295,20 @@
     };
   }
 
-  // Modo de prueba: solo con opciones.prueba === true o con "prueba=1" en la URL (igual que aventura-ui.js).
+  // Modo de prueba: solo con opciones.prueba === true o con el parámetro de URL prueba exactamente "1" (DEC-7,
+  // P1-#97; igual que aventura-ui.js). ?noprueba=10, ?prueba=10 o #prueba=1 no lo activan.
   function pruebaActiva(opciones) {
     if (opciones.prueba === true) return true;
     try {
       const href = globalThis.location && globalThis.location.href;
-      return typeof href === "string" && href.includes("prueba=1");
+      if (typeof href !== "string") return false;
+      const q = href.indexOf("?");
+      if (q < 0) return false;
+      const almohadilla = href.indexOf("#", q);
+      const consulta = href.slice(q + 1, almohadilla < 0 ? href.length : almohadilla);
+      const Params = globalThis.URLSearchParams;
+      if (typeof Params === "function") return new Params(consulta).get("prueba") === "1";
+      return consulta.split("&").indexOf("prueba=1") >= 0;
     } catch (err) {
       return false;
     }
@@ -245,13 +342,29 @@
     ".ceniza3d-mira::before,.ceniza3d-mira::after{content:'';position:absolute;background:rgba(255,255,255,.9);box-shadow:0 0 2px #000}",
     ".ceniza3d-mira::before{left:8px;top:0;width:2px;height:18px}",
     ".ceniza3d-mira::after{left:0;top:8px;width:18px;height:2px}",
-    ".ceniza3d-mensaje{position:absolute;top:44px;left:50%;transform:translateX(-50%);font-size:16px;font-weight:600;text-shadow:0 1px 4px #000;white-space:nowrap;min-height:20px}",
+    // Escopeta con el blanco fuera de su alcance (14 m): la mira se atenúa.
+    ".ceniza3d-mira-lejos{opacity:.3}",
+    // Barra del Coloso: vida de la fase (marcas en 1/3 y 2/3) y, en la fase 2, la de cada brazo.
+    ".ceniza3d-coloso{display:none;position:absolute;top:70px;left:50%;transform:translateX(-50%);width:min(420px,60%);text-align:center;text-shadow:0 1px 3px #000}",
+    ".ceniza3d-coloso-titulo{font-size:12px;font-weight:700;letter-spacing:.04em;margin-bottom:3px}",
+    ".ceniza3d-coloso-barra{position:relative;height:8px;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.35);border-radius:3px;overflow:hidden}",
+    ".ceniza3d-coloso-relleno{height:100%;width:100%;background:#9c7cff}",
+    ".ceniza3d-coloso-marca{position:absolute;top:0;bottom:0;width:1px;background:rgba(255,255,255,.55)}",
+    ".ceniza3d-coloso-brazos{font-size:12px;margin-top:3px;min-height:14px}",
+    // Táctil: en vertical, mensaje y barra del Coloso bajo el HUD de arriba; en apaisado (poca altura), arriba en el
+    // centro, para no tapar al Coloso ni la mira.
+    ".ceniza3d-raiz-tactil .ceniza3d-coloso{top:132px}",
+    ".ceniza3d-raiz-tactil .ceniza3d-mensaje{top:186px}",
+    "@media (max-height:500px){.ceniza3d-raiz-tactil .ceniza3d-coloso{top:8px;width:min(340px,38%)}.ceniza3d-raiz-tactil .ceniza3d-mensaje{top:56px;max-width:52%}}",
+    ".ceniza3d-mensaje{position:absolute;top:44px;left:50%;transform:translateX(-50%);font-size:16px;font-weight:600;text-shadow:0 1px 4px #000;min-height:20px;width:max-content;max-width:calc(100% - 28px);text-align:center}",
     ".ceniza3d-destello{position:absolute;top:0;left:0;right:0;bottom:0;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 40%,rgba(200,20,20,.9) 100%);opacity:0}",
     ".ceniza3d-aviso{display:none;position:absolute;left:14px;right:14px;top:50%;transform:translateY(-50%);text-align:center;font-size:15px;background:rgba(0,0,0,.7);padding:12px;border-radius:6px}",
-    ".ceniza3d-pausa{display:none;position:absolute;top:0;left:0;right:0;bottom:0;background:rgba(5,6,10,.78);align-items:center;justify-content:center;pointer-events:auto;padding:16px;box-sizing:border-box}",
+    ".ceniza3d-pausa{display:none;position:absolute;top:0;left:0;right:0;bottom:0;background:rgba(5,6,10,.78);align-items:center;justify-content:center;pointer-events:auto;padding:16px;box-sizing:border-box;overflow:auto}",
+    ".ceniza3d-pausa-aviso{color:#ffd54a !important;font-weight:600}",
     ".ceniza3d-pausa-caja{max-width:440px;width:100%;background:#12141c;border:1px solid #2c3140;border-radius:10px;padding:22px;text-align:center}",
     ".ceniza3d-pausa-caja h2{margin:0 0 10px;font-size:22px}",
     ".ceniza3d-pausa-caja p{margin:0 0 18px;font-size:14px;line-height:1.5;color:#c9d1de}",
+    "@media (max-height:420px){.ceniza3d-pausa-caja{padding:14px}.ceniza3d-pausa-caja h2{font-size:18px;margin-bottom:6px}.ceniza3d-pausa-caja p{margin-bottom:10px;font-size:13px;line-height:1.4}}",
     ".ceniza3d-botones{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}",
     ".ceniza3d-boton{font:inherit;font-size:15px;padding:9px 18px;border-radius:6px;border:1px solid #6c7490;background:#242a3a;color:#eef3f8;cursor:pointer}",
     ".ceniza3d-boton:focus-visible{outline:2px solid #ffd54a;outline-offset:2px}",
@@ -269,6 +382,7 @@
     ".ceniza3d-tactil-disparo{right:14px;bottom:14px;width:96px;height:96px;background:rgba(190,48,38,.7)}",
     ".ceniza3d-tactil-salto{right:124px;bottom:14px}",
     ".ceniza3d-tactil-arma{right:124px;bottom:106px;width:64px;height:64px;font-size:12px}",
+    ".ceniza3d-tactil-recargar{right:30px;bottom:120px;width:64px;height:64px;font-size:12px}",
     ".ceniza3d-tactil-pausa{right:8px;top:8px;width:40px;height:40px;font-size:18px}",
     ".ceniza3d-raiz-tactil .ceniza3d-sup{right:64px}",
     ".ceniza3d-raiz-tactil .ceniza3d-enemigos{top:56px;right:14px}",
@@ -302,6 +416,8 @@
     const jugador = {
       pos: new THREE.Vector3(0, 0, INICIO_Z), vy: 0, enSuelo: true,
       yaw: 0, pitch: 0, vida: vidaMax, destello: 0,
+      // Velocidad en el plano (m/s) medida en el último paso, para el adelanto del barrido del Coloso.
+      velX: 0, velZ: 0,
     };
 
     // ---- estado de la partida
@@ -319,23 +435,36 @@
     let efectos = [];
     let telegrafos = [];
     let coloso = null;
+    let botiquinArena = { t: 0, lado: 1 };   // reaparición del botiquín de la arena
     let armasDesbloqueadas = [];
     let armaActual = null;
     let municion = {};
-    let cadencia = 0;
+    let columnas = [];           // { x, z, r, paraBalas }: columnas del escenario (chocan con el viajero)
+    // Cadencia por arma: el rifle no hereda la espera de la escopeta al cambiar de arma.
+    let cadencias = { rifle: 0, escopeta: 0, plasma: 0 };
+    let caidaPendiente = false;  // la vida llegó a 0 en este paso: se resuelve al final de avanzar() (doble KO)
     let recargaT = 0;
     let recargaArma = null;
-    let disparando = false;
+    // Fuentes de disparo separadas: soltar una (p. ej. F) no corta otra que siga pulsada (el clic). Las teclas F y J
+    // se leen de `teclas` (ver disparando()).
+    let fuego = { raton: false, tactil: false };
+    let saltoPedido = false;     // flanco de Espacio o del botón SALTAR: un salto por pulsación (se consume en el paso)
     let teclas = {};
     let pausado = true;
     let haJugado = false;
     let terminado = false;
+    // true mientras un gesto empezado sobre la capa de pausa no ha terminado (ver hud.pausa).
+    let pausaPulsada = false;
     let resultado = null;
     let tiempo = 0;
     let xp = 0;
     let derrotados = 0;
+    const bajasPorArma = { rifle: 0, escopeta: 0, plasma: 0 };   // solo para el resumen; no cambia la partida
     let mensajeTexto = "";
+    let mensajeDesde = 0;
     let mensajeHasta = 0;
+    let colaMensajes = [];       // { texto, dur }: esperan a que el visible lleve MENSAJE_MIN s en pantalla
+    let avisoPausa = "";         // aviso de la pausa (p. ej. el navegador rechazó el bloqueo del puntero)
     let avisoBloqueoT = -10;
     let destruido = false;
     let frameId = null;
@@ -396,9 +525,35 @@
       if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
     }
 
+    // Mensajes del HUD en cola: si hay uno visible que lleva menos de MENSAJE_MIN s, el nuevo espera su turno (antes,
+    // los tres «Arma nueva» de entrar en el Coloso se pisaban y se veían 0 s). Un texto repetido no se encola dos veces.
     function mensaje(texto, dur) {
+      const visible = mensajeTexto !== "" && tiempo < mensajeHasta;
+      if (visible && texto === mensajeTexto) {
+        mensajeHasta = Math.max(mensajeHasta, tiempo + (dur || 2.5));
+        return;
+      }
+      if (visible && (tiempo - mensajeDesde < MENSAJE_MIN || colaMensajes.length > 0)) {
+        if (colaMensajes.some(function (m) { return m.texto === texto; })) return;
+        colaMensajes.push({ texto: texto, dur: dur });
+        if (colaMensajes.length > MENSAJES_EN_COLA) colaMensajes.shift();
+        return;
+      }
+      mostrarMensaje(texto, dur);
+    }
+
+    function mostrarMensaje(texto, dur) {
       mensajeTexto = texto;
+      mensajeDesde = tiempo;
       mensajeHasta = tiempo + (dur || 2.5);
+    }
+
+    // Pasa al siguiente mensaje de la cola cuando el visible ya lleva MENSAJE_MIN s (o ha caducado).
+    function avanzarMensajes() {
+      if (colaMensajes.length === 0) return;
+      if (tiempo < mensajeHasta && tiempo - mensajeDesde < MENSAJE_MIN) return;
+      const m = colaMensajes.shift();
+      mostrarMensaje(m.texto, m.dur);
     }
 
     function ganarXP(cantidad, origen) {
@@ -456,7 +611,13 @@
       hud.vidaTexto = crearEl("div", "ceniza3d-vida-texto", vida);
       hud.arma = crearEl("div", "ceniza3d-arma", hud);
       hud.municion = crearEl("div", "ceniza3d-municion", hud);
-      crearEl("div", "ceniza3d-mira", hud);
+      hud.mira = crearEl("div", "ceniza3d-mira", hud);
+      hud.coloso = crearEl("div", "ceniza3d-coloso", hud);
+      hud.colosoTitulo = crearEl("div", "ceniza3d-coloso-titulo", hud.coloso);
+      const barraColoso = crearEl("div", "ceniza3d-coloso-barra", hud.coloso);
+      hud.colosoRelleno = crearEl("div", "ceniza3d-coloso-relleno", barraColoso);
+      for (const pos of ["33.333%", "66.667%"]) crearEl("div", "ceniza3d-coloso-marca", barraColoso).style.left = pos;
+      hud.colosoBrazos = crearEl("div", "ceniza3d-coloso-brazos", hud.coloso);
       hud.mensaje = crearEl("div", "ceniza3d-mensaje", hud);
       hud.mensaje.setAttribute("aria-live", "polite");
       hud.destello = crearEl("div", "ceniza3d-destello", hud);
@@ -469,6 +630,8 @@
       // El nombre del diálogo es su título, que cambia entre pausa, inicio y fin de partida.
       hud.pausaTitulo.setAttribute("id", "ceniza3d-pausa-titulo");
       hud.pausa.setAttribute("aria-labelledby", "ceniza3d-pausa-titulo");
+      hud.pausaAviso = crearEl("p", "ceniza3d-pausa-aviso", caja);
+      hud.pausaAviso.setAttribute("role", "status");
       hud.pausaTexto = crearEl("p", null, caja);
       const botones = crearEl("div", "ceniza3d-botones", caja);
       hud.botonContinuar = crearEl("button", "ceniza3d-boton", botones, "Continuar");
@@ -477,6 +640,22 @@
       hud.botonSalir.type = "button";
       escuchar(hud.botonContinuar, "click", reanudar);
       escuchar(hud.botonSalir, "click", salir);
+      // Un clic en la capa de pausa (fuera de los botones) también reanuda: es el gesto que pide el puntero.
+      // Solo cuenta si el gesto EMPEZÓ en la capa (pointerdown en ella): en táctil, el botón II pausa en su
+      // pointerdown y el click que el navegador genera al levantar el dedo cae ya sobre la capa; sin esta
+      // marca reanudaría en el acto y no habría forma de pausar con el dedo.
+      escuchar(hud.pausa, "pointerdown", function (ev) {
+        const t = ev && ev.target;
+        pausaPulsada = !(t && typeof t.closest === "function" && t.closest("button,a"));
+      });
+      escuchar(hud.pausa, "click", function (ev) {
+        const empezoEnCapa = pausaPulsada;
+        pausaPulsada = false;
+        const t = ev && ev.target;
+        if (t && typeof t.closest === "function" && t.closest("button,a")) return;
+        if (!empezoEnCapa) return;
+        if (pausado && !terminado) reanudar();
+      });
       estiloEl = crearEl("style", null, null, CSS);
       (document.head || contenedor).appendChild(estiloEl);
       contenedor.appendChild(raiz);
@@ -494,6 +673,7 @@
       const botonDisparo = crearBotonTactil(capa, "ceniza3d-tactil-disparo", "Disparar");
       const botonSalto = crearBotonTactil(capa, "ceniza3d-tactil-salto", "Saltar");
       const botonArma = crearBotonTactil(capa, "ceniza3d-tactil-arma", "Arma");
+      const botonRecargar = crearBotonTactil(capa, "ceniza3d-tactil-recargar", "Recargar");
       const botonPausa = crearBotonTactil(capa, "ceniza3d-tactil-pausa", "II");
       botonPausa.setAttribute("aria-label", "Pausa");
 
@@ -534,8 +714,7 @@
       escuchar(zonaMirar, "pointermove", function (ev) {
         if (mirarT.id === null || mirarT.id !== idPuntero(ev) || pausado || terminado) return;
         const x = ev.clientX || 0, y = ev.clientY || 0;
-        jugador.yaw -= (x - mirarT.x) * SENSIBILIDAD_TACTIL;
-        jugador.pitch = Math.max(-1.25, Math.min(1.25, jugador.pitch - (y - mirarT.y) * SENSIBILIDAD_TACTIL));
+        girarTactil(x - mirarT.x, y - mirarT.y);
         mirarT.x = x;
         mirarT.y = y;
       });
@@ -546,15 +725,21 @@
       escuchar(zonaMirar, "pointerup", soltarMirarEv);
       escuchar(zonaMirar, "pointercancel", soltarMirarEv);
 
-      // Mantener pulsado: DISPARAR dispara mientras el dedo esté encima; SALTAR salta como la barra espaciadora.
-      botonTactil(botonDisparo, function () { disparando = true; }, function () { disparando = false; });
-      botonTactil(botonSalto, function () { teclas.Space = true; }, function () { teclas.Space = false; });
+      // Mantener pulsado: DISPARAR dispara mientras el dedo esté encima, y arrastrar ese dedo gira la cámara (así se
+      // apunta y dispara con el mismo pulgar). SALTAR salta una vez por toque, como Espacio.
+      botonTactil(botonDisparo, function () { fuego.tactil = true; }, function () { fuego.tactil = false; }, girarTactil);
+      botonTactil(botonSalto, function () { saltoPedido = true; }, function () {});
 
-      // Un toque: cambia al arma desbloqueada siguiente, o pausa y reanuda.
+      // Un toque: cambia al arma desbloqueada siguiente, recarga, o pausa y reanuda.
       escuchar(botonArma, "pointerdown", function (ev) {
         prevenir(ev);
         if (pausado || terminado) return;
         armaSiguiente();
+      });
+      escuchar(botonRecargar, "pointerdown", function (ev) {
+        prevenir(ev);
+        if (pausado || terminado) return;
+        recargar();
       });
       escuchar(botonPausa, "pointerdown", function (ev) {
         prevenir(ev);
@@ -568,16 +753,35 @@
       return b;
     }
 
-    // Botón que se mantiene pulsado: alBajar al tocarlo y alSubir al soltarlo (mismo puntero).
-    function botonTactil(el, alBajar, alSubir) {
+    // Giro de la cámara con el dedo (px de desplazamiento).
+    function girarTactil(dx, dy) {
+      jugador.yaw -= dx * SENSIBILIDAD_TACTIL;
+      jugador.pitch = Math.max(-1.25, Math.min(1.25, jugador.pitch - dy * SENSIBILIDAD_TACTIL));
+    }
+
+    // Botón que se mantiene pulsado: alBajar al tocarlo y alSubir al soltarlo (mismo puntero). alMover (opcional)
+    // recibe el desplazamiento del dedo mientras sigue pulsado (con la captura, aunque salga del botón).
+    function botonTactil(el, alBajar, alSubir, alMover) {
       let id = null;
+      let ultX = 0, ultY = 0;
       escuchar(el, "pointerdown", function (ev) {
         if (id !== null || pausado || terminado || destruido) return;
         id = idPuntero(ev);
+        ultX = ev.clientX || 0;
+        ultY = ev.clientY || 0;
         capturar(el, ev);
         prevenir(ev);
         alBajar();
       });
+      if (alMover) {
+        escuchar(el, "pointermove", function (ev) {
+          if (id === null || idPuntero(ev) !== id || pausado || terminado) return;
+          const x = ev.clientX || 0, y = ev.clientY || 0;
+          alMover(x - ultX, y - ultY);
+          ultX = x;
+          ultY = y;
+        });
+      }
       const soltar = function (ev) {
         if (id === null || idPuntero(ev) !== id) return;
         id = null;
@@ -631,21 +835,48 @@
       mirarT.id = null;
     }
 
-    // Muestra la capa táctil. Se llama al arrancar si la pantalla es táctil, o al primer toque.
+    // Muestra la capa táctil. Se llama al arrancar con «pointer: coarse», o al primer toque real.
     function activarTactil() {
       if (tactilActivo || destruido || !raiz) return;
       tactilActivo = true;
       raiz.className = "ceniza3d-raiz ceniza3d-raiz-tactil";
+      if (pausado && !terminado) mostrarPausa();
     }
 
-    function alPrimerToque(ev) {
-      if (ev && ev.pointerType === "touch") activarTactil();
+    // Oculta la capa táctil (un ratón de verdad en un portátil con pantalla táctil) y suelta lo que tuviera pulsado.
+    function desactivarTactil() {
+      if (!tactilActivo || destruido || !raiz) return;
+      tactilActivo = false;
+      soltarTactil();
+      raiz.className = "ceniza3d-raiz";
+      if (pausado && !terminado) mostrarPausa();
+    }
+
+    // Eventos de puntero de la ventana: un toque muestra la capa táctil y un ratón de verdad la oculta. Se miran solo los
+    // eventos de puntero con pointerType: los de ratón emulados que siguen a un toque (mousemove, mousedown) no cuentan.
+    // Un ratón solo la oculta con un clic o moviéndose de verdad (el navegador manda un pointermove de ratón falso, sin
+    // desplazamiento, al cargar la página), y nunca si el puntero principal es táctil («pointer: coarse»).
+    function alPunteroVentana(ev) {
+      const tipo = ev && ev.pointerType;
+      if (tipo === "touch") {
+        activarTactil();
+        return;
+      }
+      if (tipo !== "mouse" || !tactilActivo || esPantallaTactil()) return;
+      const seMueve = (ev.movementX || 0) !== 0 || (ev.movementY || 0) !== 0;
+      if (ev.type === "pointerdown" || seMueve) desactivarTactil();
     }
 
     function mostrarPausa() {
       hud.pausaTitulo.textContent = haJugado ? "Pausa" : "Ceniza · Fase 3D";
-      hud.pausaTexto.textContent = "Clic para jugar · WASD mueve · Ratón mira · Clic o Espacio/F disparan · 1, 2 y 3 cambian de arma · R recarga · Esc o P pausan" +
-        (tactilActivo ? " · Táctil: joystick izquierdo mueve, arrastra a la derecha para mirar, y usa los botones" : "");
+      const accion = haJugado ? "Pulsa Continuar para seguir." : "Pulsa Empezar para jugar.";
+      hud.pausaTexto.textContent = tactilActivo
+        ? accion + " Joystick a la izquierda: moverse · Arrastra a la derecha, o sobre DISPARAR, para mirar · " +
+          "DISPARAR, SALTAR, RECARGAR y ARMA · II pausa"
+        : accion + " WASD mueve · Ratón mira · Espacio salta · Shift corre · Clic, F o J dispara · R recarga · " +
+          "1, 2 y 3 cambian de arma · Esc o P pausa";
+      hud.pausaAviso.textContent = avisoPausa;
+      hud.pausaAviso.style.display = avisoPausa ? "" : "none";
       hud.botonContinuar.textContent = haJugado ? "Continuar" : "Empezar";
       hud.botonContinuar.style.display = "";
       hud.botonSalir.style.display = "";
@@ -660,6 +891,10 @@
       hud.pausaTitulo.textContent = res === "victoria" ? "Coloso derrotado" : "Has caído";
       hud.pausaTexto.textContent = "Tiempo: " + formatoTiempo(r.tiempo) + " · XP: " + r.xp +
         " · Enemigos derrotados: " + r.enemigosDerrotados;
+      // La XP del panel es la de todo el intento; quien aloja la fase puede avisar de cuánta conserva (avisoCaida).
+      const avisoFin = res === "caida" && typeof opciones.avisoCaida === "string" ? opciones.avisoCaida : "";
+      hud.pausaAviso.textContent = avisoFin;
+      hud.pausaAviso.style.display = avisoFin ? "" : "none";
       hud.botonContinuar.style.display = "none";
       hud.botonSalir.style.display = "none";
       hud.pausa.style.display = "flex";
@@ -674,11 +909,15 @@
 
     // ---- render
 
+    // Mide la raíz, que es lo que de verdad ocupa el lienzo (CSS 100 % x 100 %). Antes medía el contenedor: con un
+    // contenedor sin altura propia (aventura, .av-3d con min-height) la raíz quedaba en 240 px y el búfer en 360, y la
+    // imagen salía aplastada x1,5 (CTL-01). renderer.setSize(..., false) no toca el CSS: el búfer sigue a la raíz.
     function ajustarTamano() {
       if (!camara) return;
-      const w = contenedor.clientWidth || 960;
-      const h = contenedor.clientHeight || 540;
+      const w = (raiz && raiz.clientWidth) || contenedor.clientWidth || 960;
+      const h = (raiz && raiz.clientHeight) || contenedor.clientHeight || 540;
       camara.aspect = w / h;
+      camara.fov = fovVertical(camara.aspect);
       camara.updateProjectionMatrix();
       if (renderer) renderer.setSize(w, h, false);
     }
@@ -701,7 +940,7 @@
       luzSol.position.set(6, 14, 4);
       escena.add(luzHemi);
       escena.add(luzSol);
-      camara = new THREE.PerspectiveCamera(72, 16 / 9, 0.1, 220);
+      camara = new THREE.PerspectiveCamera(FOV_VERTICAL, 16 / 9, 0.1, 220);
       camara.rotation.order = "YXZ";
       try {
         renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
@@ -747,14 +986,17 @@
       g.add(piso);
       const matPared = new THREE.MeshStandardMaterial({ color: d.ambiente.pared, roughness: 0.7 });
       const matCol = new THREE.MeshStandardMaterial({ color: d.ambiente.columna, roughness: 0.5, metalness: 0.2 });
+      columnas = [];
       for (const lado of [-1, 1]) {
         const pared = new THREE.Mesh(new THREE.BoxGeometry(1, 6, largo), matPared);
         pared.position.set(lado * (MEDIO_PASILLO + 0.5), 3, zMedio);
         g.add(pared);
         for (let z = 6; z > zFin; z -= 11) {
-          const col = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.6, 5, 8), matCol);
-          col.position.set(lado * (MEDIO_PASILLO - 1.2), 2.5, z);
+          const col = new THREE.Mesh(new THREE.CylinderGeometry(0.5, RADIO_COLUMNA_PASILLO, ALTO_COLUMNA_PASILLO, 8), matCol);
+          col.position.set(lado * (MEDIO_PASILLO - 1.2), ALTO_COLUMNA_PASILLO / 2, z);
           g.add(col);
+          // Las columnas del pasillo paran las balas de los enemigos y los disparos del viajero.
+          columnas.push({ x: col.position.x, z: z, r: RADIO_COLUMNA_PASILLO, paraBalas: true });
         }
       }
       puertas = [];
@@ -783,11 +1025,15 @@
       suelo.rotation.x = -Math.PI / 2;
       g.add(suelo);
       const matCol = new THREE.MeshStandardMaterial({ color: def.ambiente.columna, roughness: 0.5 });
+      columnas = [];
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.1, 6, 10), matCol);
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.9, RADIO_COLUMNA_ARENA, 6, 10), matCol);
         col.position.set(Math.cos(a) * 12, 3, Math.sin(a) * 12);
         g.add(col);
+        // En la arena las columnas solo chocan con el viajero: no paran balas. Con misiles y barrido como únicos
+        // ataques a distancia de la fase 2, una columna que parase balas sería un refugio total.
+        columnas.push({ x: col.position.x, z: col.position.z, r: RADIO_COLUMNA_ARENA, paraBalas: false });
       }
       return g;
     }
@@ -813,14 +1059,14 @@
         malla.position.set(lado * 1.1, 0.4, 2.9);
         malla.visible = false;
         grupo.add(malla);
-        return { vida: 3500, vivo: false, malla: malla };
+        return { vida: PV_BRAZO, vivo: false, malla: malla };
       });
       escenario.add(grupo);
       return {
         tipo: "coloso", grupo: grupo, cuerpo: cuerpo, ojoMat: matOjo, nucleo: nucleo,
         matCuerpo: matCuerpo, matBrazo: matBrazo, mats: [matCuerpo, matBrazo],
         brazos: brazos, fase: 1, pool: PV_FASE[1], ventana: 0, intro: 2,
-        ataque: 3, pulso: 9, misil: 0, ciclo: 0, patron: 0,
+        ataque: 3, pulso: 9, misil: 0, barrido: 0, ciclo: 0, patron: 0,
         flash: 0, muerto: false,
       };
     }
@@ -885,8 +1131,15 @@
         vida: T.vida, escudo: T.escudo || 0, radio: T.radio, xp: T.xp,
         yBase: y, zona: zona, oleada: oleada, muerto: false, flash: 0,
         fase: rng() * 6, sentido: rng() < 0.5 ? -1 : 1,
-        disparo: 0.8 + rng() * 1.2, golpe: 0, cargaT: 4 + rng() * 2,
+        disparo: 0.8 + rng() * 1.2, golpe: PREP_GOLPE, cargaT: 4 + rng() * 2,
         cargando: 0, dirX: 0, dirZ: 0, cargaHecha: false, rafaga: 0, rafagaT: 0,
+        // prep: preparación del golpe; cargaPrep: preparación de la carga; cargaResto: metros que le quedan.
+        prep: 0, cargaPrep: 0, cargaResto: 0,
+        // Exploradores: distancia preferida propia (9 a 15 m) y cambio de sentido de la órbita cada 2 a 4 s.
+        distancia: 9 + rng() * 6, giroT: 2 + rng() * 2,
+        inactivo: 0,
+        // turno: asalto y élite solo se preparan para golpear con turno (MAX_ATACANTES a la vez, ver repartirTurnos).
+        turno: true,
       };
       enemigos.push(e);
       return e;
@@ -894,10 +1147,16 @@
 
     // ---- oleadas y puertas
 
-    function actualizarPuerta(k) {
+    // La puerta de atrás de una oleada (trasera) se dibuja TRAS_LINEA + 0,6 m detrás de su sitio mientras está
+    // cerrada: el viajero y los asaltos llegan hasta TRAS_LINEA m detrás de la línea (limitarJugador, zonaCuerpo), y
+    // con la puerta en su sitio quedaban al otro lado de una puerta que se ve cerrada. Solo cambia el dibujo; p.z y
+    // los límites siguen igual.
+    const DESPLAZAMIENTO_PUERTA_TRASERA = TRAS_LINEA + 0.6;
+    function actualizarPuerta(k, trasera) {
       const p = puertas[k];
       p.malla.material.opacity = p.cerrada ? 0.55 : 0.12;
       p.malla.material.emissiveIntensity = p.cerrada ? 0.6 : 0.15;
+      p.malla.position.z = p.z + (p.cerrada && trasera ? DESPLAZAMIENTO_PUERTA_TRASERA : 0);
     }
 
     function contarOleada(k) {
@@ -906,24 +1165,59 @@
       return n;
     }
 
+    // z de una torreta lejos de las columnas del pasillo de su lado: a 1,2 m o más de cualquiera, y sin una columna
+    // en los 3 m que tiene delante (hacia la línea de entrada), que la taparía desde allí (las columnas paran balas).
+    function zTorreta(x, z0, zmin, zmax) {
+      const cerca = function (z) {
+        for (const c of columnas) if (Math.sign(c.x) === Math.sign(x) && z > c.z - 3 && z < c.z + 1.2) return c;
+        return null;
+      };
+      let z = z0;
+      for (let intento = 0; intento < 8 && cerca(z); intento++) z = zmin + rng() * (zmax - zmin);
+      const c = cerca(z);
+      if (c) {
+        // Sin suerte en 8 sorteos: se aparta a la orilla libre más próxima que quede dentro de la zona.
+        const arriba = c.z + 1.2, abajo = c.z - 3;
+        z = arriba <= zmax && (z >= c.z || abajo < zmin) ? arriba : abajo;
+      }
+      return z;
+    }
+
     function activarOleada(k) {
       oleadaActiva = k;
       puertas[k].cerrada = true;
       actualizarPuerta(k);
+      // La puerta de atrás (la del tramo anterior) también se cierra mientras dura la oleada.
+      if (k >= 1) {
+        puertas[k - 1].cerrada = true;
+        actualizarPuerta(k - 1, true);
+      }
       const zE = -TRAMO * k;
       const zG = -TRAMO * (k + 1);
+      // Exploradores y torretas guardan distancia; asalto y élite persiguen por todo el tramo, hasta TRAS_LINEA m
+      // detrás de la línea de entrada (lo mismo que puede retroceder el viajero) y hasta la puerta del fondo (el viajero
+      // no pasa de zG + 0,8): no queda ningún rincón fuera de su alcance. Con zmax = zE - 0,5, dos asaltos separados
+      // en (±1,1; zE - 0,5) no llegaban al viajero quieto en zE + 1 (1,86 m > 1,8 de alcance): refugio sin daño.
       const zona = { zmin: zG + 3.5, zmax: zE - 6.5 };
+      const zonaCuerpo = { zmin: zG + 0.5, zmax: zE + TRAS_LINEA };
+      // Aparecen en la mitad lejana del tramo y pasan INACTIVO_APARICION s quietos.
+      const zLejos = zG + 11;
       let lado = rng() < 0.5 ? -1 : 1;
       for (const grupo of def.oleadas[k]) {
         for (let i = 0; i < grupo.n; i++) {
-          const z = zona.zmin + rng() * (zona.zmax - zona.zmin);
+          const z = zona.zmin + rng() * (zLejos - zona.zmin);
+          let e;
           if (grupo.tipo === "torreta") {
             lado = -lado;
-            crearEnemigo("torreta", lado * (MEDIO_PASILLO - 0.9), TIPOS.torreta.altura, z, k, zona);
+            const x = lado * (MEDIO_PASILLO - 0.9);
+            e = crearEnemigo("torreta", x, TIPOS.torreta.altura, zTorreta(x, z, zona.zmin, zLejos), k, zona);
+            if (def.id === "S2") e.disparo += RETRASO_TORRETA_S2;
           } else {
             const x = (rng() * 2 - 1) * (MEDIO_PASILLO - 1.5);
-            crearEnemigo(grupo.tipo, x, TIPOS[grupo.tipo].altura, z, k, zona);
+            const cuerpo = grupo.tipo === "asalto" || grupo.tipo === "elite";
+            e = crearEnemigo(grupo.tipo, x, TIPOS[grupo.tipo].altura, z, k, cuerpo ? zonaCuerpo : zona);
           }
+          e.inactivo = INACTIVO_APARICION;
         }
       }
     }
@@ -933,6 +1227,10 @@
       oleadaActiva = -1;
       puertas[k].cerrada = false;
       actualizarPuerta(k);
+      if (k >= 1) {
+        puertas[k - 1].cerrada = false;
+        actualizarPuerta(k - 1);
+      }
       mensaje(k < def.oleadas.length - 1 ? "Puerta abierta" : "Sector limpio: sal por la última puerta", 2.5);
     }
 
@@ -943,17 +1241,36 @@
       const malla = new THREE.Mesh(geo.pickup, matColor(color));
       malla.position.set(x, 0.6, z);
       escenario.add(malla);
-      pickups.push({ tipo: tipo, malla: malla, fase: rng() * 6, tomado: false });
+      const p = { tipo: tipo, malla: malla, fase: rng() * 6, tomado: false };
+      pickups.push(p);
+      return p;
+    }
+
+    // Botiquín de la arena (FL-05): sale en (±8; 4); al recogerlo, otro sale al otro lado BOTIQUIN_ARENA_CADA s después.
+    function soltarBotiquinArena() {
+      soltarPickupEn("botiquin", botiquinArena.lado * BOTIQUIN_ARENA_X, BOTIQUIN_ARENA_Z).arena = true;
+      botiquinArena.lado = -botiquinArena.lado;
+    }
+
+    function actualizarBotiquinArena(dt) {
+      if (pickups.some(function (p) { return p.arena; })) return;
+      botiquinArena.t = restar(botiquinArena.t, dt);
+      if (botiquinArena.t <= 0) soltarBotiquinArena();
     }
 
     function recoger(p) {
+      if (p.arena) botiquinArena.t = BOTIQUIN_ARENA_CADA;
       if (p.tipo === "botiquin") {
         const antes = jugador.vida;
         jugador.vida = Math.min(vidaMax, jugador.vida + 25);
         mensaje("Botiquín: +" + Math.round(jugador.vida - antes) + " de vida", 1.5);
-      } else if (armaActual) {
-        municion[armaActual].reserva += ARMAS[armaActual].recogida;
-        mensaje("Munición: +" + ARMAS[armaActual].recogida, 1.5);
+      } else {
+        // La reserva no se agota (D10): la caja llena al instante el cargador de todas las armas y termina la
+        // recarga en curso. municion[id].reserva se conserva porque estado() la publica.
+        for (const id of armasDesbloqueadas) municion[id].cargador = ARMAS[id].cargador;
+        recargaT = 0;
+        recargaArma = null;
+        mensaje("Munición: cargadores llenos", 1.5);
       }
     }
 
@@ -963,6 +1280,8 @@
         p.malla.position.y = 0.6 + Math.sin(tiempo * 3 + p.fase) * 0.1;
         const dx = jugador.pos.x - p.malla.position.x;
         const dz = jugador.pos.z - p.malla.position.z;
+        // Con la vida llena el botiquín se queda en el suelo para más tarde.
+        if (p.tipo === "botiquin" && jugador.vida >= vidaMax) continue;
         if (Math.hypot(dx, dz) < 1.3 && jugador.pos.y < 1.2) {
           recoger(p);
           p.tomado = true;
@@ -997,8 +1316,10 @@
             partes.push({ id: i === 0 ? "brazoI" : "brazoD", centro: en(i === 0 ? -1.1 : 1.1, 0.4, 3.0), radio: 1.5, activa: true, brazo: b });
           }
         });
-        partes.push({ id: "ojo", centro: en(0, 0.6, 2.9), radio: 1.2, activa: c.ventana > 0 });
-        partes.push({ id: "cuerpo", centro: p, radio: 3.2, activa: c.ventana > 0 });
+        // Con los dos brazos rotos, ojo y cuerpo quedan expuestos hasta el final de la fase.
+        const expuesto = c.ventana > 0 || !c.brazos.some(function (b) { return b.vivo; });
+        partes.push({ id: "ojo", centro: en(0, 0.6, 2.9), radio: 1.2, activa: expuesto });
+        partes.push({ id: "cuerpo", centro: p, radio: RADIO_CUERPO_COLOSO, activa: expuesto });
       } else {
         partes.push({ id: "nucleo", centro: p, radio: 1.5, activa: true });
       }
@@ -1010,11 +1331,17 @@
       return [{ id: "cuerpo", centro: e.grupo.position, radio: e.radio, activa: true }];
     }
 
-    function avisoBloqueo() {
-      if (tiempo - avisoBloqueoT > 1.5) {
-        avisoBloqueoT = tiempo;
-        mensaje("Impacto bloqueado: busca el punto expuesto", 1.2);
+    // Aviso de un impacto en una parte no activa. Solo el ojo y el cuerpo del Coloso pueden estarlo: el texto dice por
+    // qué (en la fase 1 el ojo se abre solo; en la 2, al romper un brazo). Con G1-07 el plasma que sale con el ojo
+    // abierto ya no se bloquea por llegar tarde.
+    function avisoBloqueo(e, parte) {
+      if (tiempo - avisoBloqueoT <= 1.5) return;
+      avisoBloqueoT = tiempo;
+      let texto = "Bloqueado";
+      if (e && e.tipo === "coloso" && parte && (parte.id === "ojo" || parte.id === "cuerpo")) {
+        texto = e.fase === 2 ? "Ojo cerrado: rompe un brazo para abrirlo" : "Ojo cerrado: espera a que se abra";
       }
+      mensaje(texto, 1.2);
     }
 
     function destello(e) {
@@ -1022,16 +1349,20 @@
       e.flash = 0.08;
     }
 
-    function golpearEnemigo(e, dano) {
+    // arma: id del arma que golpea. Debilidades: el plasma gasta el escudo del élite al doble (un impacto directo
+    // de 45 quita 90 de escudo) y la escopeta hace x1,5 a las torretas.
+    function golpearEnemigo(e, dano, arma) {
       if (e.escudo > 0) {
-        const absorbido = Math.min(e.escudo, dano);
+        const k = arma === "plasma" ? PLASMA_ESCUDO_MULT : 1;
+        const absorbido = Math.min(e.escudo, dano * k);
         e.escudo -= absorbido;
-        dano -= absorbido;
+        dano -= absorbido / k;
         if (e.escudoMalla) e.escudoMalla.visible = e.escudo > 0;
       }
+      if (arma === "escopeta" && e.tipo === "torreta") dano *= ESCOPETA_TORRETA_MULT;
       if (dano > 0) e.vida -= dano;
       destello(e);
-      if (e.vida <= 0) morirEnemigo(e);
+      if (e.vida <= 0) morirEnemigo(e, arma);
     }
 
     function romperBrazo(c, b) {
@@ -1043,23 +1374,43 @@
     }
 
     function golpearColoso(c, parte, dano) {
+      let alPool = dano;
       if (parte.brazo) {
+        // El brazo pierde todo el daño; el pool, el 75 % de lo que el brazo podía perder. Romper los dos brazos
+        // quita 5250 de los 7000 de la fase 2: el resto sale del ojo o del cuerpo expuestos.
+        alPool = BRAZO_AL_POOL * Math.min(dano, Math.max(0, parte.brazo.vida));
         parte.brazo.vida -= dano;
         if (parte.brazo.vida <= 0 && parte.brazo.vivo) romperBrazo(c, parte.brazo);
+      } else if (c.fase === 2 && parte.id === "ojo" && c.ventana > 0) {
+        alPool = dano * OJO_F2_MULT;
       }
-      c.pool -= dano;
+      c.pool -= alPool;
       destello(c);
       if (c.pool <= 0) avanzarFaseColoso(c);
     }
 
-    function aplicarImpacto(e, parte, dano) {
+    function aplicarImpacto(e, parte, dano, arma) {
       if (!parte.activa) {
-        avisoBloqueo();
+        avisoBloqueo(e, parte);
         return false;
       }
       if (e.tipo === "coloso") golpearColoso(e, parte, dano);
-      else golpearEnemigo(e, dano);
+      else golpearEnemigo(e, dano, arma);
       return true;
+    }
+
+    // Fracción (0 a 1) del segmento a→b en la que choca con una columna que para balas (solo las del pasillo), o
+    // Infinity. Las columnas son cilindros verticales de 0 a ALTO_COLUMNA_PASILLO m.
+    function columnaEnSegmento(a, b) {
+      let mejor = Infinity;
+      for (const c of columnas) {
+        if (!c.paraBalas) continue;
+        const t = cruceCirculo(a.x, a.z, b.x, b.z, c.x, c.z, c.r);
+        if (t >= mejor) continue;
+        const y = a.y + (b.y - a.y) * t;
+        if (y >= 0 && y <= ALTO_COLUMNA_PASILLO) mejor = t;
+      }
+      return mejor;
     }
 
     // Primera parte que el rayo toca, dentro del alcance.
@@ -1091,10 +1442,11 @@
       return mejor;
     }
 
-    function morirEnemigo(e) {
+    function morirEnemigo(e, arma) {
       if (e.muerto) return;
       e.muerto = true;
       derrotados += 1;
+      if (Object.prototype.hasOwnProperty.call(bajasPorArma, arma)) bajasPorArma[arma] += 1;
       const x = e.grupo.position.x, z = e.grupo.position.z;
       efectoEsfera(e.grupo.position.clone(), 0xffb36b, 1.4, 0.35);
       desmontar(e.grupo);
@@ -1111,12 +1463,14 @@
       }
     }
 
+    // Con la vida a 0 la caída queda pendiente hasta el final del paso: si el Coloso cae en ese mismo paso
+    // (doble KO), gana la victoria. Mientras tanto no cuenta más daño.
     function daniarJugador(d) {
-      if (terminado || d <= 0) return;
+      if (terminado || caidaPendiente || d <= 0) return;
       const reduccion = bonos.armadura / 100;
       jugador.vida = Math.max(0, jugador.vida - d * (1 - reduccion));
       jugador.destello = 0.25;
-      if (jugador.vida <= 0) finalizar("caida");
+      if (jugador.vida <= 0) caidaPendiente = true;
     }
 
     // ---------------------------------------------------------------- efectos y proyectiles
@@ -1169,15 +1523,15 @@
       efectos = efectos.filter(function (f) { return !f.hecho; });
     }
 
-    // Balas de enemigos. guiado: misil que gira hacia el viajero.
-    function dispararEnemigo(origen, destino, velocidad, dano, color, guiado) {
+    // Balas de enemigos. guiado: misil que gira hacia el viajero. vida: segundos de vuelo.
+    function dispararEnemigo(origen, destino, velocidad, dano, color, guiado, vida) {
       const vel = destino.clone().sub(origen).normalize().multiplyScalar(velocidad);
       const malla = new THREE.Mesh(geo.bala, matColor(color));
       malla.position.copy(origen);
       escenario.add(malla);
       balas.push({
         malla: malla, pos: origen.clone(), prev: origen.clone(), vel: vel,
-        velocidad: velocidad, dano: dano, vida: 4, guiado: !!guiado, muerta: false,
+        velocidad: velocidad, dano: dano, vida: vida || VIDA_BALA, guiado: !!guiado, muerta: false,
       });
     }
 
@@ -1192,19 +1546,28 @@
         }
         b.prev.copy(b.pos);
         b.pos.addScaledVector(b.vel, dt);
+        // Una columna del pasillo para la bala: el tramo que queda detrás de ella ya no alcanza al viajero.
+        const tc = columnaEnSegmento(b.prev, b.pos);
+        if (tc !== Infinity) b.pos.lerpVectors(b.prev, b.pos, tc);
         b.malla.position.copy(b.pos);
         if (segmentoToca(b.prev, b.pos, objetivo, 0.55)) {
           b.muerta = true;
           daniarJugador(b.dano);
           continue;
         }
-        if (b.vida <= 0 || b.pos.length() > 120) b.muerta = true;
+        if (tc !== Infinity || b.vida <= 0 || b.pos.length() > 120) b.muerta = true;
       }
       for (const b of balas) if (b.muerta) escenario.remove(b.malla);
       balas = balas.filter(function (b) { return !b.muerta; });
     }
 
-    // Pulso del Coloso: aviso de 1,2 s en el suelo y daño si el viajero sigue dentro del radio.
+    // Quita todas las balas enemigas (al cambiar de fase el Coloso).
+    function vaciarBalas() {
+      for (const b of balas) escenario.remove(b.malla);
+      balas = [];
+    }
+
+    // Pulso del Coloso: aviso de AVISO_PULSO s en el suelo y daño si el viajero sigue dentro del radio.
     function telegrafoPulso() {
       const x = jugador.pos.x, z = jugador.pos.z;
       const mat = matEfecto("anillo", { color: 0xff3b2e, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide });
@@ -1214,13 +1577,13 @@
       malla.rotation.x = -Math.PI / 2;
       malla.position.set(x, 0.05, z);
       escenario.add(malla);
-      telegrafos.push({ malla: malla, x: x, z: z, t: 1.2, hecho: false });
+      telegrafos.push({ malla: malla, x: x, z: z, t: AVISO_PULSO, hecho: false });
     }
 
     function actualizarTelegrafos(dt) {
       for (const t of telegrafos) {
         t.t -= dt;
-        t.malla.material.opacity = 0.3 + 0.4 * (1 - Math.max(0, t.t) / 1.2);
+        t.malla.material.opacity = 0.3 + 0.4 * (1 - Math.max(0, t.t) / AVISO_PULSO);
         if (t.t <= 0) {
           t.hecho = true;
           if (Math.hypot(jugador.pos.x - t.x, jugador.pos.z - t.z) <= 3.5) daniarJugador(30);
@@ -1232,7 +1595,17 @@
       telegrafos = telegrafos.filter(function (t) { return !t.hecho; });
     }
 
+    // Quita los avisos de pulso pendientes sin que hagan daño (al cambiar de fase el Coloso).
+    function vaciarTelegrafos() {
+      for (const t of telegrafos) {
+        desmontar(t.malla);
+        matsLibres.anillo.push(t.malla.material);
+      }
+      telegrafos = [];
+    }
+
     // Plasma del viajero: impacto directo y daño de área (radio 2 m) al resto de enemigos cercanos.
+    // Guarda si el ojo del Coloso estaba abierto al disparar: el impacto cuenta aunque llegue con el ojo cerrado.
     function lanzarPlasma(origen, dir) {
       const A = ARMAS.plasma;
       const malla = new THREE.Mesh(geo.plasma, matColor(0x6ff2ff));
@@ -1241,24 +1614,51 @@
       plasmas.push({
         malla: malla, pos: origen.clone(), prev: origen.clone(),
         vel: dir.clone().multiplyScalar(A.velocidad), vida: A.alcance / A.velocidad, muerto: false,
+        ventana: !!(coloso && !coloso.muerto && coloso.ventana > 0), fase: coloso ? coloso.fase : 0,
       });
     }
 
-    function explotarPlasma(punto, imp) {
+    // ¿El impacto directo del plasma p en el Coloso cuenta por la ventana abierta en el momento del disparo?
+    function ventanaDelDisparo(p, imp) {
+      if (!p || !p.ventana || !imp || imp.e !== coloso || imp.parte.activa) return false;
+      if (p.fase !== coloso.fase) return false;
+      return imp.parte.id === "ojo" || (coloso.fase === 2 && imp.parte.id === "cuerpo");
+    }
+
+    function explotarPlasma(punto, imp, p) {
       const A = ARMAS.plasma;
       const mult = 1 + bonos.dano / 100;
-      if (imp) aplicarImpacto(imp.e, imp.parte, A.dano * mult);
-      efectoEsfera(punto.clone(), 0x6ff2ff, A.radioArea, 0.35);
+      // Las partes y si están activas se calculan antes del impacto directo: si ese impacto cierra una fase del
+      // Coloso, el área no daña la fase nueva.
+      const faseAntes = coloso && !coloso.muerto ? coloso.fase : 0;
+      const candidatos = [];
       for (const e of todosLosEnemigos()) {
         for (const parte of partesDe(e)) {
           // Se salta solo la parte impactada: el resto del mismo enemigo (p. ej. los brazos del Coloso) sí recibe el área.
           // Se compara por id porque partesDe() crea objetos nuevos en cada llamada.
           if (imp && e === imp.e && parte.id === imp.parte.id) continue;
           if (!parte.activa) continue;
-          if (punto.distanceTo(parte.centro) - parte.radio <= A.radioArea) {
-            aplicarImpacto(e, parte, A.danoArea * mult);
-          }
+          const d = punto.distanceTo(parte.centro) - parte.radio;
+          if (d <= A.radioArea) candidatos.push({ e: e, parte: parte, d: d });
         }
+      }
+      let directoEnColoso = false;
+      if (imp) {
+        const parte = ventanaDelDisparo(p, imp) ? Object.assign({}, imp.parte, { activa: true }) : imp.parte;
+        directoEnColoso = aplicarImpacto(imp.e, parte, A.dano * mult, "plasma") && imp.e === coloso;
+      }
+      efectoEsfera(punto.clone(), 0x6ff2ff, A.radioArea, 0.35);
+      // Sobre el Coloso, el área toca como máximo AREA_PARTES_COLOSO partes contando el impacto directo: las
+      // más cercanas al punto. Enemigos comunes: todos los que estén dentro del radio.
+      let cupoColoso = AREA_PARTES_COLOSO - (directoEnColoso ? 1 : 0);
+      candidatos.sort(function (a, b) { return a.d - b.d; });
+      for (const c of candidatos) {
+        if (c.e.muerto) continue;
+        if (c.e === coloso) {
+          if (coloso.fase !== faseAntes || cupoColoso <= 0) continue;
+          cupoColoso -= 1;
+        }
+        aplicarImpacto(c.e, c.parte, A.danoArea * mult, "plasma");
       }
     }
 
@@ -1268,12 +1668,22 @@
         p.vida -= dt;
         p.prev.copy(p.pos);
         p.pos.addScaledVector(p.vel, dt);
+        // Al tocar el suelo, el proyectil se queda en y = 0 (punto de cruce entre la posición previa y la nueva).
+        const suelo = p.pos.y <= 0;
+        if (suelo) p.pos.lerpVectors(p.prev, p.pos, p.prev.y > 0 ? p.prev.y / (p.prev.y - p.pos.y) : 0);
+        // Una columna del pasillo lo para (sin área, como las paredes).
+        const tc = columnaEnSegmento(p.prev, p.pos);
+        if (tc !== Infinity) p.pos.lerpVectors(p.prev, p.pos, tc);
         const imp = buscarImpactoSegmento(p.prev, p.pos);
         if (imp) {
-          explotarPlasma(p.pos, imp);
+          explotarPlasma(p.pos, imp, p);
           p.muerto = true;
-        } else if (p.vida <= 0) {
-          efectoEsfera(p.pos.clone(), 0x6ff2ff, 1.2, 0.3);
+        } else if (tc !== Infinity) {
+          efectoEsfera(p.pos.clone(), 0x6ff2ff, 0.6, 0.25);
+          p.muerto = true;
+        } else if (suelo || p.vida <= UMBRAL_FOTOGRAMA) {
+          // Explota con área al tocar el suelo o al agotar su alcance.
+          explotarPlasma(p.pos, null, p);
           p.muerto = true;
         } else {
           p.malla.position.copy(p.pos);
@@ -1287,10 +1697,55 @@
 
     // ---------------------------------------------------------------- IA de enemigos
 
+    // Mueve dentro del pasillo y de su zona. Devuelve true si tuvo que recortar x o z (chocó con un borde).
     function moverEnemigo(e, dx, dz) {
       const p = e.grupo.position;
-      p.x = Math.min(MEDIO_PASILLO - 0.8, Math.max(-(MEDIO_PASILLO - 0.8), p.x + dx));
-      p.z = Math.min(e.zona.zmax, Math.max(e.zona.zmin, p.z + dz));
+      const x = p.x + dx, z = p.z + dz;
+      p.x = Math.min(MEDIO_PASILLO - 0.8, Math.max(-(MEDIO_PASILLO - 0.8), x));
+      p.z = Math.min(e.zona.zmax, Math.max(e.zona.zmin, z));
+      return p.x !== x || p.z !== z;
+    }
+
+    // Golpe cuerpo a cuerpo con preparación (asalto y élite). Fuera de rango, la espera del golpe no baja. En
+    // rango y con la espera cumplida, se detiene PREP_GOLPE s y golpea si el viajero sigue a menos de rango + margen.
+    // Devuelve true mientras se prepara (el enemigo no se mueve).
+    function golpeCuerpo(e, d, dt, rango, dano, espera) {
+      if (e.prep > 0) {
+        e.prep = restar(e.prep, dt);
+        if (e.prep <= 0) {
+          if (d < rango + MARGEN_GOLPE) daniarJugador(dano);
+          e.golpe = espera;
+        }
+        return true;
+      }
+      if (d >= rango) return false;
+      e.golpe = restar(e.golpe, dt);
+      if (e.golpe <= 0) {
+        e.prep = PREP_GOLPE;
+        return true;
+      }
+      return false;
+    }
+
+    // Sin turno para golpear: se acerca hasta el anillo de espera (3-4 m) y, si está más cerca, se aparta a media
+    // velocidad. La espera del golpe no corre.
+    function esperarTurno(e, d, ux, uz, vel, dt) {
+      if (d > ANILLO_ESPERA_MAX) moverEnemigo(e, ux * vel * dt, uz * vel * dt);
+      else if (d < ANILLO_ESPERA_MIN) moverEnemigo(e, -ux * vel * 0.5 * dt, -uz * vel * 0.5 * dt);
+    }
+
+    // Reparte los turnos de cuerpo a cuerpo: como mucho MAX_ATACANTES asaltos y élites se preparan o golpean a la
+    // vez. Quien ya se está preparando conserva el turno; el resto, por cercanía al viajero.
+    function repartirTurnos() {
+      const p = jugador.pos;
+      const lista = [];
+      for (const e of enemigos) {
+        if (e.muerto || (e.tipo !== "asalto" && e.tipo !== "elite")) continue;
+        const q = e.grupo.position;
+        lista.push({ e: e, prep: e.prep > 0 ? 0 : 1, d: Math.hypot(q.x - p.x, q.z - p.z) });
+      }
+      lista.sort(function (a, b) { return a.prep - b.prep || a.d - b.d; });
+      lista.forEach(function (x, i) { x.e.turno = i < MAX_ATACANTES; });
     }
 
     function actualizarEnemigo(e, dt) {
@@ -1300,43 +1755,63 @@
       }
       if (e.escudoMalla) e.escudoMalla.rotation.z += dt;
       const p = e.grupo.position;
+      // Recién aparecido: ni se mueve ni cuenta sus temporizadores.
+      if (e.inactivo > 0) {
+        e.inactivo = restar(e.inactivo, dt);
+        return;
+      }
       const dx = jugador.pos.x - p.x, dz = jugador.pos.z - p.z;
       const d = Math.hypot(dx, dz) || 0.0001;
       const ux = dx / d, uz = dz / d;
 
       if (e.tipo === "explorador") {
-        // Mantiene distancia de 9 a 15 m y dispara cada 2,5 s.
-        let vx = 0, vz = 0;
-        if (d > 15) { vx = ux; vz = uz; }
-        else if (d < 9) { vx = -ux; vz = -uz; }
-        else { vx = -uz * e.sentido; vz = ux * e.sentido; }
-        moverEnemigo(e, vx * 3.2 * dt, vz * 3.2 * dt);
+        // Mantiene su distancia preferida (9 a 15 m, ±1,5) orbitando y dispara cada 2,5 s. La órbita cambia de
+        // sentido al chocar con un borde y cada 2 a 4 s. A menos de 1,5 m de un borde lo aparta un empuje hacia
+        // dentro, para no quedarse pegado a la pared cuando la zona es más pequeña que su distancia preferida.
+        e.giroT = restar(e.giroT, dt);
+        if (e.giroT <= 0) {
+          e.sentido = -e.sentido;
+          e.giroT = 2 + rng() * 2;
+        }
+        const xm = MEDIO_PASILLO - 0.8, borde = 1.5;
+        const cercaBorde = Math.abs(p.x) > xm - borde || p.z > e.zona.zmax - borde || p.z < e.zona.zmin + borde;
+        // Junto a un borde no se aleja más (se amontonarían en las esquinas): solo orbita.
+        let radial = d > e.distancia + 1.5 ? 1 : d < e.distancia - 1.5 ? -1 : 0;
+        if (radial < 0 && cercaBorde) radial = 0;
+        const tangente = radial === 0 ? 1 : 0.5;
+        let vx = ux * radial - uz * e.sentido * tangente;
+        let vz = uz * radial + ux * e.sentido * tangente;
+        if (p.x > xm - borde) vx -= 2 * (p.x - (xm - borde)) / borde;
+        if (p.x < -(xm - borde)) vx += 2 * (-(xm - borde) - p.x) / borde;
+        if (p.z > e.zona.zmax - borde) vz -= 2 * (p.z - (e.zona.zmax - borde)) / borde;
+        if (p.z < e.zona.zmin + borde) vz += 2 * (e.zona.zmin + borde - p.z) / borde;
+        const lv = Math.hypot(vx, vz);
+        if (lv > 1e-6 && moverEnemigo(e, (vx / lv) * VEL_EXPLORADOR * dt, (vz / lv) * VEL_EXPLORADOR * dt) && radial === 0) {
+          e.sentido = -e.sentido;
+          e.giroT = 2 + rng() * 2;
+        }
         p.y = e.yBase + Math.sin(tiempo * 2.2 + e.fase) * 0.15;
-        e.disparo -= dt;
+        e.disparo = restar(e.disparo, dt);
         if (e.disparo <= 0) {
           e.disparo = 2.5;
           if (d < 34) dispararEnemigo(origenDe(e), torso(), 16, 8, 0xffb36b, false);
         }
       } else if (e.tipo === "asalto") {
-        // Avanza y golpea a 1,8 m cada 2 s.
-        if (d > 1.8) moverEnemigo(e, ux * 4.6 * dt, uz * 4.6 * dt);
-        e.golpe -= dt;
-        if (d < 1.8 && e.golpe <= 0) {
-          e.golpe = 2.0;
-          daniarJugador(15);
-        }
+        // Avanza y golpea a 1,8 m cada 2 s, tras prepararse. Sin turno, espera en el anillo de 3-4 m.
+        if (!e.turno) esperarTurno(e, d, ux, uz, VEL_ASALTO, dt);
+        else if (!golpeCuerpo(e, d, dt, 1.8, 15, 2.0) && d > 1.8) moverEnemigo(e, ux * VEL_ASALTO * dt, uz * VEL_ASALTO * dt);
       } else if (e.tipo === "torreta") {
         // Fija. Ráfaga de 3 disparos de 10 cada 2 s.
         e.grupo.rotation.y = Math.atan2(dz, -dx);
         if (e.rafaga > 0) {
-          e.rafagaT -= dt;
+          e.rafagaT = restar(e.rafagaT, dt);
           if (e.rafagaT <= 0) {
             e.rafaga -= 1;
             e.rafagaT = 0.25;
             if (d < 40) dispararEnemigo(origenDe(e), torso(), 22, 10, 0xff6b6b, false);
           }
         } else {
-          e.disparo -= dt;
+          e.disparo = restar(e.disparo, dt);
           if (e.disparo <= 0) {
             e.disparo = 2.0;
             e.rafaga = 3;
@@ -1344,49 +1819,109 @@
           }
         }
       } else if (e.tipo === "elite") {
-        // Golpe de 25 a 2,5 m; carga de 25 cada 6 s desde 5 a 16 m.
-        if (e.cargando > 0) {
-          e.cargando -= dt;
-          moverEnemigo(e, e.dirX * 10 * dt, e.dirZ * 10 * dt);
-          if (!e.cargaHecha && d < 2.0) {
-            e.cargaHecha = true;
-            daniarJugador(25);
-          }
-        } else {
-          if (d > 2.2) moverEnemigo(e, ux * 2.6 * dt, uz * 2.6 * dt);
-          e.golpe -= dt;
-          if (d < 2.5 && e.golpe <= 0) {
-            e.golpe = 1.6;
-            daniarJugador(25);
-          }
-          e.cargaT -= dt;
-          if (e.cargaT <= 0 && d > 5 && d < 16) {
-            e.cargaT = 6;
+        // Golpe de 25 a 2,5 m (con preparación). Carga de 25 cada 6 s desde 5 a 16 m: se detiene PREP_CARGA s,
+        // fija la dirección al terminar la preparación y corre a 10 m/s hasta 1 m más allá del viajero (máx. 8 m).
+        if (e.cargaPrep > 0) {
+          e.cargaPrep = restar(e.cargaPrep, dt);
+          if (e.cargaPrep <= 0) {
             e.cargando = 0.8;
             e.cargaHecha = false;
             e.dirX = ux;
             e.dirZ = uz;
+            e.cargaResto = d + 1;
           }
+        } else if (e.cargando > 0) {
+          e.cargando = restar(e.cargando, dt);
+          const paso = Math.min(10 * dt, e.cargaResto);
+          e.cargaResto -= paso;
+          moverEnemigo(e, e.dirX * paso, e.dirZ * paso);
+          const dc = Math.hypot(jugador.pos.x - p.x, jugador.pos.z - p.z);
+          if (!e.cargaHecha && dc < 2.0) {
+            e.cargaHecha = true;
+            daniarJugador(25);
+          }
+          if (e.cargaResto <= UMBRAL_FOTOGRAMA) e.cargando = 0;
+          // Al terminar la carga no encadena el golpe: espera TRAS_CARGA s.
+          if (e.cargando <= 0) e.golpe = Math.max(e.golpe, TRAS_CARGA);
+        } else {
+          if (!e.turno) esperarTurno(e, d, ux, uz, 2.6, dt);
+          else if (!golpeCuerpo(e, d, dt, 2.5, 25, 1.6) && d > 2.2) moverEnemigo(e, ux * 2.6 * dt, uz * 2.6 * dt);
+          e.cargaT = restar(e.cargaT, dt);
+          if (e.cargaT <= 0 && e.prep <= 0 && d > 5 && d < 16) {
+            e.cargaT = 6;
+            e.cargaPrep = PREP_CARGA;
+          }
+        }
+      }
+    }
+
+    // Separa a los enemigos que se solapan (sin contar las torretas, que son fijas): cada uno se aparta la mitad
+    // del solape en x/z, sin salir de su zona. Tampoco se meten en las columnas del pasillo: como paran los
+    // disparos, un enemigo dentro de una sería invulnerable.
+    function separarEnemigos() {
+      const moviles = enemigos.filter(function (e) { return !e.muerto && e.tipo !== "torreta"; });
+      for (const e of moviles) {
+        for (const c of columnas) {
+          if (!c.paraBalas) continue;
+          const p = e.grupo.position;
+          const dx = p.x - c.x, dz = p.z - c.z;
+          const d = Math.hypot(dx, dz);
+          const minimo = c.r + e.radio;
+          if (d >= minimo) continue;
+          if (Math.abs(p.x) > Math.abs(c.x)) {
+            // Entre la columna y la pared: sale en z, sin empujarlo contra la pared.
+            const sz = dz < 0 ? -1 : 1;
+            moverEnemigo(e, 0, c.z + sz * Math.sqrt(Math.max(0, minimo * minimo - dx * dx)) - p.z);
+          } else {
+            // Hacia el centro del pasillo si está justo encima del centro de la columna.
+            const ux = d > 1e-6 ? dx / d : -Math.sign(c.x), uz = d > 1e-6 ? dz / d : 0;
+            moverEnemigo(e, ux * (minimo - d), uz * (minimo - d));
+          }
+        }
+      }
+      for (let i = 0; i < moviles.length; i++) {
+        for (let j = i + 1; j < moviles.length; j++) {
+          const a = moviles[i], b = moviles[j];
+          const pa = a.grupo.position, pb = b.grupo.position;
+          let dx = pb.x - pa.x, dz = pb.z - pa.z;
+          let d = Math.hypot(dx, dz);
+          const minimo = a.radio + b.radio + SEPARACION;
+          if (d >= minimo) continue;
+          if (d < 1e-6) {
+            // Encima uno del otro: se separan en x (o en z si están contra la pared).
+            dx = Math.abs(pa.x) < MEDIO_PASILLO - 1 ? 1 : 0;
+            dz = dx ? 0 : 1;
+            d = 1;
+          }
+          const k = 0.5 * (minimo - Math.hypot(pb.x - pa.x, pb.z - pa.z)) / d;
+          moverEnemigo(a, -dx * k, -dz * k);
+          moverEnemigo(b, dx * k, dz * k);
         }
       }
     }
 
     // ---------------------------------------------------------------- Coloso final
 
+    // Barrido: tres balas en abanico hacia donde estará el viajero, con un adelanto parcial (ADELANTO_BARRIDO de
+    // su velocidad por el tiempo de vuelo). Correr en círculo ya no esquiva solo; cambiar de sentido, sí.
     function disparoBarrido(c) {
       const origen = new THREE.Vector3(c.grupo.position.x, c.grupo.position.y, c.grupo.position.z + 2.5);
-      const base = torso().sub(origen);
+      const objetivo = torso();
+      const vuelo = objetivo.distanceTo(origen) / VEL_BARRIDO;
+      objetivo.x += jugador.velX * vuelo * ADELANTO_BARRIDO;
+      objetivo.z += jugador.velZ * vuelo * ADELANTO_BARRIDO;
+      const base = objetivo.sub(origen);
       for (const ang of [-0.17, 0, 0.17]) {
         const cos = Math.cos(ang), sin = Math.sin(ang);
         const d = new THREE.Vector3(base.x * cos + base.z * sin, base.y, -base.x * sin + base.z * cos);
-        dispararEnemigo(origen, origen.clone().add(d), 18, 12, 0xff3b2e, false);
+        dispararEnemigo(origen, origen.clone().add(d), VEL_BARRIDO, 12, 0xff3b2e, false);
       }
     }
 
     function disparoMisiles(c) {
       const p = c.grupo.position;
       [-2.5, 2.5].forEach(function (dx) {
-        dispararEnemigo(new THREE.Vector3(p.x + dx, p.y, p.z + 1), torso(), 9, 15, 0xffb84d, true);
+        dispararEnemigo(new THREE.Vector3(p.x + dx, p.y, p.z + 1), torso(), 9, 15, 0xffb84d, true, VIDA_MISIL);
       });
     }
 
@@ -1398,11 +1933,15 @@
       c.fase += 1;
       c.pool = PV_FASE[c.fase];
       c.ventana = 0;
-      // D13: al cambiar de fase en el Coloso el viajero recupera la vida completa.
-      jugador.vida = vidaMax;
+      // Fase sellada: lo que estaba en el aire (balas, misiles y avisos de pulso) desaparece sin hacer daño.
+      vaciarBalas();
+      vaciarTelegrafos();
+      // D13: al cambiar de fase en el Coloso el viajero recupera la vida completa (salvo si ya ha caído en este paso).
+      if (!caidaPendiente) jugador.vida = vidaMax;
       if (c.fase === 2) {
-        c.brazos.forEach(function (b) { b.vida = 3500; b.vivo = true; b.malla.visible = true; });
+        c.brazos.forEach(function (b) { b.vida = PV_BRAZO; b.vivo = true; b.malla.visible = true; });
         c.misil = 2.5;
+        c.barrido = c.misil + DESFASE_BARRIDO_F2;
         mensaje("Fase 2: rompe los brazos. El ojo se abre al romper uno", 3.5);
       } else {
         c.brazos.forEach(function (b) { b.vivo = false; b.malla.visible = false; });
@@ -1434,31 +1973,37 @@
       const td = dt * (c.fase === 3 ? 1.25 : 1);
       if (c.fase === 1) {
         // Ráfaga cada 4 s; el ojo queda abierto 2 s después. Cañón de pulso cada 12 s.
-        c.ataque -= td;
+        c.ataque = restar(c.ataque, td);
         if (c.ataque <= 0) {
           disparoBarrido(c);
           c.ataque = 4;
           c.ventana = 2;
         }
-        c.pulso -= td;
+        c.pulso = restar(c.pulso, td);
         if (c.pulso <= 0) {
           telegrafoPulso();
           c.pulso = 12;
         }
       } else if (c.fase === 2) {
-        c.misil -= td;
+        // Misiles cada 3 s y un barrido cada 6 s, 1,5 s después de un par de misiles: andar en lateral ya no basta.
+        c.misil = restar(c.misil, td);
         if (c.misil <= 0) {
           disparoMisiles(c);
           c.misil = 3;
         }
+        c.barrido = restar(c.barrido, td);
+        if (c.barrido <= 0) {
+          disparoBarrido(c);
+          c.barrido = BARRIDO_F2;
+        }
       } else {
-        c.ciclo -= td;
+        c.ciclo = restar(c.ciclo, td);
         if (c.ciclo <= 0) {
           if (c.patron === 0) disparoBarrido(c);
           else if (c.patron === 1) disparoMisiles(c);
           else telegrafoPulso();
           c.patron = (c.patron + 1) % 3;
-          c.ciclo = 2.5;
+          c.ciclo = CICLO_F3;
         }
       }
     }
@@ -1477,13 +2022,20 @@
 
     // ---------------------------------------------------------------- sectores
 
+    // Entrega un arma y la equipa. El mensaje lo da montarSector, una vez por sector aunque entregue varias.
     function concederArma(id) {
       if (armasDesbloqueadas.indexOf(id) < 0) {
         armasDesbloqueadas.push(id);
         municion[id] = { cargador: ARMAS[id].cargador, reserva: ARMAS[id].reserva };
       }
       armaActual = id;
-      mensaje("Arma nueva: " + ARMAS[id].nombre, 3);
+    }
+
+    // «Arma nueva: Escopeta», o «Armas: rifle, escopeta y plasma» si son varias (entrar directamente en el Coloso).
+    function textoArmasNuevas(ids) {
+      if (ids.length === 1) return "Arma nueva: " + ARMAS[ids[0]].nombre;
+      const nombres = ids.map(function (id) { return ARMAS[id].nombre.toLowerCase(); });
+      return "Armas: " + nombres.slice(0, -1).join(", ") + " y " + nombres[nombres.length - 1];
     }
 
     function montarSector(idx) {
@@ -1503,7 +2055,8 @@
       puertas = [];
       segSiguiente = 0;
       oleadaActiva = -1;
-      cadencia = 0;
+      columnas = [];
+      cadencias = { rifle: 0, escopeta: 0, plasma: 0 };
       recargaT = 0;
       recargaArma = null;
       aplicarAmbiente(def.ambiente);
@@ -1512,6 +2065,8 @@
         coloso = crearColoso();
         coloso.ventana = 0;
         jugador.pos.set(0, 0, 10);
+        botiquinArena = { t: 0, lado: 1 };
+        soltarBotiquinArena();
       } else {
         escenario.add(montarPasillo(def));
         jugador.pos.set(0, 0, INICIO_Z);
@@ -1525,10 +2080,16 @@
       if (!arena) jugador.vida = vidaMax;
       // Se entregan las armas del sector nuevo y de los anteriores (una por sector).
       const hasta = Math.min(idx, 2);
+      const nuevas = [];
       for (let i = 0; i <= hasta; i++) {
-        if (armasDesbloqueadas.indexOf(ARMAS_ORDEN[i]) < 0) concederArma(ARMAS_ORDEN[i]);
+        if (armasDesbloqueadas.indexOf(ARMAS_ORDEN[i]) < 0) {
+          concederArma(ARMAS_ORDEN[i]);
+          nuevas.push(ARMAS_ORDEN[i]);
+        }
       }
+      // Primero el nombre del sector y después, en cola, las armas nuevas (antes se pisaban y se veían 0 s).
       mensaje(def.nombre, 3);
+      if (nuevas.length > 0) mensaje(textoArmasNuevas(nuevas), 3);
     }
 
     function siguienteSector() {
@@ -1548,9 +2109,37 @@
       if (segSiguiente >= n && oleadaActiva < 0 && z < -TRAMO * n - 1) siguienteSector();
     }
 
+    // Empuja al viajero fuera de un círculo (x, z, r) del plano si ha entrado en él. xMax: límite de |x| (pared
+    // del pasillo); si el empujón lo sacaría de la pared, sale solo en z.
+    function apartarDe(x, z, r, xMax) {
+      const p = jugador.pos;
+      const dx = p.x - x, dz = p.z - z;
+      const d = Math.hypot(dx, dz);
+      if (d >= r) return;
+      const sz = dz < 0 ? -1 : 1;
+      if (d < 1e-6) {
+        p.z = z + r;
+        return;
+      }
+      const nx = x + (dx / d) * r;
+      if (xMax !== undefined && Math.abs(nx) > xMax) {
+        p.x = Math.max(-xMax, Math.min(xMax, p.x));
+        const ex = p.x - x;
+        p.z = z + sz * Math.sqrt(Math.max(0, r * r - ex * ex));
+        return;
+      }
+      p.x = nx;
+      p.z = z + (dz / d) * r;
+    }
+
     function limitarJugador() {
       const p = jugador.pos;
+      // Columnas y Coloso: el viajero no los atraviesa.
+      const xMax = arena ? undefined : MEDIO_PASILLO - 0.7;
+      if (!arena) p.x = Math.max(-xMax, Math.min(xMax, p.x));
+      for (const c of columnas) apartarDe(c.x, c.z, c.r + RADIO_VIAJERO, xMax);
       if (arena) {
+        if (coloso && !coloso.muerto) apartarDe(coloso.grupo.position.x, coloso.grupo.position.z, RADIO_CUERPO_COLOSO + RADIO_VIAJERO);
         const d = Math.hypot(p.x, p.z);
         if (d > RADIO_ARENA) {
           p.x *= RADIO_ARENA / d;
@@ -1562,6 +2151,9 @@
       if (oleadaActiva >= 0) {
         const zMin = puertas[oleadaActiva].z + 0.8;
         if (p.z < zMin) p.z = zMin;
+        // Puerta trasera: durante la oleada no se puede volver más de 1 m por detrás de la línea de entrada.
+        const zMax = -TRAMO * oleadaActiva + TRAS_LINEA;
+        if (p.z > zMax) p.z = zMax;
       }
       if (p.z > 12) p.z = 12;
     }
@@ -1569,11 +2161,14 @@
     // ---------------------------------------------------------------- viajero
 
     function actualizarJugador(dt) {
-      const correr = teclas.ShiftLeft || teclas.ShiftRight;
+      const x0 = jugador.pos.x, z0 = jugador.pos.z;
+      // Las teclas que se registran durante la pausa no mueven al viajero (step() del modo de prueba ignora la pausa).
+      const tk = pausado ? {} : teclas;
+      const correr = tk.ShiftLeft || tk.ShiftRight;
       const vel = (correr ? CORRER : ANDAR) * (1 + bonos.velocidad / 100);
       // Teclado: -1, 0 o 1 por eje. Joystick táctil: valores analógicos entre -1 y 1, que se suman.
-      const f = (teclas.KeyW || teclas.ArrowUp ? 1 : 0) - (teclas.KeyS || teclas.ArrowDown ? 1 : 0) + joy.f;
-      const r = (teclas.KeyD || teclas.ArrowRight ? 1 : 0) - (teclas.KeyA || teclas.ArrowLeft ? 1 : 0) + joy.r;
+      const f = (tk.KeyW || tk.ArrowUp ? 1 : 0) - (tk.KeyS || tk.ArrowDown ? 1 : 0) + joy.f;
+      const r = (tk.KeyD || tk.ArrowRight ? 1 : 0) - (tk.KeyA || tk.ArrowLeft ? 1 : 0) + joy.r;
       const magnitud = Math.hypot(f, r);
       if (magnitud > 0) {
         // Dirección normalizada; con el joystick a medias, el viajero camina a medio ritmo.
@@ -1585,10 +2180,12 @@
         jugador.pos.x += dx * vel * escala * dt;
         jugador.pos.z += dz * vel * escala * dt;
       }
-      if (teclas.Space && jugador.enSuelo) {
+      // Un salto por pulsación (flanco de Espacio o de SALTAR): mantenerlo no encadena saltos.
+      if (saltoPedido && jugador.enSuelo) {
         jugador.vy = SALTO;
         jugador.enSuelo = false;
       }
+      saltoPedido = false;
       if (!jugador.enSuelo) {
         jugador.vy -= GRAVEDAD * dt;
         jugador.pos.y += jugador.vy * dt;
@@ -1599,6 +2196,11 @@
         }
       }
       limitarJugador();
+      // Con dt = 0 (dos fotogramas de pantalla con la misma marca de tiempo) la velocidad se queda como estaba.
+      if (dt > 0) {
+        jugador.velX = (jugador.pos.x - x0) / dt;
+        jugador.velZ = (jugador.pos.z - z0) / dt;
+      }
     }
 
     function direccionMirada() {
@@ -1622,37 +2224,65 @@
         .normalize();
     }
 
-    // Rayo instantáneo: impacta en la primera parte tocada dentro del alcance.
-    function disparoRayo(origen, dir, alcance, dano) {
-      const m = buscarImpacto(origen, dir, alcance);
-      const punto = origen.clone().addScaledVector(dir, m ? m.t : alcance);
-      if (m) aplicarImpacto(m.e, m.parte, dano);
+    // Rayo instantáneo: impacta en la primera parte tocada dentro del alcance. Una columna del pasillo lo para.
+    // faseColoso: si se da y el Coloso ya no está en esa fase, el rayo no le hace daño (fase sellada).
+    // arma: id del arma (para las debilidades de golpearEnemigo).
+    function disparoRayo(origen, dir, alcance, dano, arma, faseColoso) {
+      const fin = origen.clone().addScaledVector(dir, alcance);
+      const tc = columnaEnSegmento(origen, fin);
+      const tope = tc === Infinity ? alcance : tc * alcance;
+      const m = buscarImpacto(origen, dir, tope);
+      const punto = origen.clone().addScaledVector(dir, m ? m.t : tope);
+      const sellado = m && m.e === coloso && faseColoso !== undefined && (coloso.muerto || coloso.fase !== faseColoso);
+      if (m && !sellado) aplicarImpacto(m.e, m.parte, dano, arma);
       return punto;
     }
 
     function intentarDisparo() {
-      if (terminado || !armaActual || cadencia > 0 || recargaT > 0) return;
+      if (terminado || !armaActual) return;
       const A = ARMAS[armaActual];
       const m = municion[armaActual];
+      if (recargaT > 0) {
+        // Mientras recarga no acumula arrastre de cadencia.
+        cadencias[armaActual] = Math.max(0, cadencias[armaActual]);
+        return;
+      }
+      if (cadencias[armaActual] > UMBRAL_FOTOGRAMA) return;
       if (m.cargador <= 0) {
-        cadencia = 0.3;
-        mensaje(m.reserva > 0 ? "Sin cargador: pulsa R" : "Sin munición", 1.2);
+        // Recarga automática con el cargador vacío (también con el botón táctil, que no tiene R).
+        recargar();
         return;
       }
       m.cargador -= 1;
-      cadencia = A.cadencia;
+      // Arrastre: el resto negativo del fotograma (como mucho uno, ver avanzarCadencias) se descuenta de la
+      // espera siguiente, así la cadencia real es la nominal (0,2 s del rifle = 12 fotogramas a 60 Hz).
+      cadencias[armaActual] += A.cadencia;
       const mult = 1 + bonos.dano / 100;
       const origen = origenDisparo();
       const dir = direccionMirada();
       if (A.tipo === "rayo") {
-        const punto = disparoRayo(origen, dir, A.alcance, A.dano * mult);
+        const punto = disparoRayo(origen, dir, A.alcance, A.dano * mult, A.id);
         trazador(origen, punto);
       } else if (A.tipo === "perdigones") {
+        // Si un perdigón cierra una fase del Coloso, los siguientes no dañan la fase nueva.
+        const fase = coloso && !coloso.muerto ? coloso.fase : undefined;
         for (let i = 0; i < A.perdigones; i++) {
-          disparoRayo(origen, dispersar(dir, A.dispersion), A.alcance, A.dano * mult);
+          disparoRayo(origen, dispersar(dir, A.dispersion), A.alcance, A.dano * mult, A.id, fase);
         }
       } else {
         lanzarPlasma(origen, dir);
+      }
+      // Al gastar la última bala empieza la recarga.
+      if (m.cargador <= 0) recargar();
+    }
+
+    // Descuenta el fotograma a la cadencia de cada arma. Solo una espera que estaba corriendo (positiva al empezar
+    // el fotograma) deja un resto negativo, y como mucho de un fotograma: tras una pausa, un dt grande o un rato sin
+    // disparar no salen ráfagas.
+    function avanzarCadencias(dt) {
+      for (const id of ARMAS_ORDEN) {
+        const antes = cadencias[id];
+        cadencias[id] = antes > UMBRAL_FOTOGRAMA ? Math.max(antes - dt, -PASO) : 0;
       }
     }
 
@@ -1718,8 +2348,9 @@
       if (terminado) return;
       terminado = true;
       resultado = res;
-      disparando = false;
+      soltarFuego();
       teclas = {};
+      saltoPedido = false;
       soltarTactil();
       if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
       const r = resumen(res);
@@ -1736,14 +2367,28 @@
       return {
         resultado: res, sector: ORDEN[indice], tiempo: Math.round(tiempo * 100) / 100,
         xp: xp, enemigosDerrotados: derrotados, arma: armaActual,
+        bajasPorArma: Object.assign({}, bajasPorArma),
       };
     }
 
+    // ¿Alguna fuente de disparo activa? Clic, F, J o el botón DISPARAR, cada una por separado (CTL-04).
+    function disparando() {
+      return fuego.raton || fuego.tactil || !!teclas.KeyF || !!teclas.KeyJ;
+    }
+
+    function soltarFuego() {
+      fuego.raton = false;
+      fuego.tactil = false;
+    }
+
+    // La pausa no vacía `teclas`: las teclas se siguen registrando (sin actuar) y una tecla mantenida al reanudar
+    // cuenta (CTL-13). Solo blur y visibilitychange, donde se pierden los keyup, las vacían (alPerderFoco).
     function pausar() {
       if (destruido || terminado || pausado) return;
       pausado = true;
-      teclas = {};
-      disparando = false;
+      pausaPulsada = false;
+      soltarFuego();
+      saltoPedido = false;
       soltarTactil();
       if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
       mostrarPausa();
@@ -1755,16 +2400,47 @@
       if (destruido || terminado) return;
       haJugado = true;
       pausado = false;
+      avisoPausa = "";
       ocultarPausa();
-      // En modo de prueba no se pide el puntero bloqueado: el giro sigue la posición del cursor.
-      if (!prueba && canvas && typeof canvas.requestPointerLock === "function") {
-        try {
-          const p = canvas.requestPointerLock();
-          if (p && typeof p.catch === "function") p.catch(function () {});
-        } catch (err) {
-          // Sin puntero bloqueado: el juego sigue con teclado y clic.
-        }
+      pedirBloqueo();
+    }
+
+    // Pide el bloqueo del puntero para mirar con el ratón. No en modo de prueba (el giro sigue el cursor) ni con la
+    // capa táctil (se mira arrastrando). Si el navegador lo rechaza (p. ej. justo después de salir con Esc), la
+    // partida vuelve a la pausa con un aviso en vez de seguir sin poder mirar (CTL-06, B12).
+    // Con una petición en curso (doble clic en Continuar o en el lienzo) no se pide otra: Chromium rechaza la
+    // segunda y la partida volvía a la pausa. La petición cuenta como en curso hasta que llega pointerlockchange
+    // o pointerlockerror (o el rechazo de la promesa), o, si el navegador no responde, durante 1 s.
+    let bloqueoPedidoEn = -Infinity;   // ms (Date.now) de la petición en curso; -Infinity si no hay
+    function pedirBloqueo() {
+      if (prueba || tactilActivo || !canvas || typeof canvas.requestPointerLock !== "function") return;
+      if (document.pointerLockElement === canvas) return;
+      const ahora = Date.now();
+      if (ahora - bloqueoPedidoEn < 1000) return;
+      bloqueoPedidoEn = ahora;
+      try {
+        const p = canvas.requestPointerLock();
+        if (p && typeof p.catch === "function") p.catch(bloqueoRechazado);
+      } catch (err) {
+        bloqueoRechazado();
       }
+    }
+
+    function bloqueoRechazado() {
+      bloqueoPedidoEn = -Infinity;
+      if (destruido || terminado || pausado || prueba || tactilActivo) return;
+      avisoPausa = "El navegador no dejó fijar el ratón. Haz clic para volver a mirar.";
+      pausar();
+    }
+
+    // Se pierde el foco o se oculta la página: aquí sí se pierden los keyup, así que se vacían las teclas.
+    function alPerderFoco() {
+      teclas = {};
+      pausar();
+    }
+
+    function alCambiarVisibilidad() {
+      if (document.hidden) alPerderFoco();
     }
 
     function alternarPausa() {
@@ -1785,25 +2461,31 @@
       if (terminado || destruido) return;
       tiempo += dt;
       actualizarJugador(dt);
-      cadencia = Math.max(0, cadencia - dt);
-      if (disparando && !pausado) intentarDisparo();
+      avanzarCadencias(dt);
+      if (disparando() && !pausado) intentarDisparo();
       if (recargaT > 0) {
-        recargaT -= dt;
+        recargaT = restar(recargaT, dt);
         if (recargaT <= 0) terminarRecarga();
       }
+      if (!terminado) repartirTurnos();
       for (const e of enemigos) {
         // intentarDisparo() puede haber terminado la partida (victoria con el rifle).
         if (terminado) break;
         if (e.muerto) continue;
         actualizarEnemigo(e, dt);
       }
+      if (!terminado) separarEnemigos();
       if (!terminado && coloso && !coloso.muerto) actualizarColoso(dt);
-      // Cada bloque puede terminar la partida (caída o victoria): los siguientes no deben seguir cambiando el estado.
+      // Cada bloque puede terminar la partida (victoria): los siguientes no deben seguir cambiando el estado.
+      // La caída solo queda pendiente (caidaPendiente) y se resuelve al final del paso.
       if (!terminado) actualizarBalas(dt);
       if (!terminado) actualizarPlasmas(dt);
       if (!terminado) actualizarTelegrafos(dt);
-      if (!terminado) actualizarPickups(dt);
+      if (!terminado && !caidaPendiente) actualizarPickups(dt);
+      if (!terminado && arena) actualizarBotiquinArena(dt);
       if (!terminado) actualizarEfectos(dt);
+      // Doble KO: si el Coloso ha caído en este mismo paso, la victoria ya terminó la partida; si no, es una caída.
+      if (caidaPendiente && !terminado) finalizar("caida");
       enemigos = enemigos.filter(function (e) { return !e.muerto; });
       if (!arena && !terminado) actualizarSector();
       if (jugador.destello > 0) jugador.destello = Math.max(0, jugador.destello - dt);
@@ -1821,8 +2503,47 @@
       poner(hud.arma, "arma", armaActual ? ARMAS[armaActual].nombre : "Sin arma");
       const m = armaActual ? municion[armaActual] : null;
       poner(hud.municion, "municion", m ? (recargaT > 0 ? "Recargando..." : m.cargador + " / ∞") : "");
+      avanzarMensajes();
       poner(hud.mensaje, "mensaje", tiempo < mensajeHasta ? mensajeTexto : "");
       if (hud.destello.style) hud.destello.style.opacity = String(Math.min(0.45, jugador.destello * 1.6));
+      actualizarMira();
+      actualizarBarraColoso();
+    }
+
+    // Escopeta: si lo que hay bajo la mira está más lejos que su alcance (14 m), la mira se atenúa (aviso de alcance,
+    // ARM-04). Solo lectura: buscarImpacto no cambia nada.
+    function actualizarMira() {
+      let lejos = false;
+      if (armaActual === "escopeta" && !terminado) {
+        // Alcance finito: distanciaRayo devuelve Infinity al fallar, y con alcance Infinity una parte fallada
+        // (Infinity <= Infinity) contaría como blanco y atenuaría la mira al apuntar al vacío.
+        const m = buscarImpacto(origenDisparo(), direccionMirada(), 200);
+        lejos = !!m && Number.isFinite(m.t) && m.t > ARMAS.escopeta.alcance;
+      }
+      const clase = lejos ? "ceniza3d-mira ceniza3d-mira-lejos" : "ceniza3d-mira";
+      if (hud.mira.className !== clase) hud.mira.className = clase;
+    }
+
+    // Barra del Coloso (ARM-11, COL-10): vida de la fase (pool / PV de la fase), número de fase y, en la fase 2, la vida
+    // de cada brazo. Solo en la arena y con el Coloso vivo.
+    function actualizarBarraColoso() {
+      const c = arena && coloso && !coloso.muerto ? coloso : null;
+      const mostrar = c ? "block" : "none";
+      if (hud.coloso.style.display !== mostrar) hud.coloso.style.display = mostrar;
+      if (!c) return;
+      const pct = Math.max(0, Math.min(100, (c.pool / PV_FASE[c.fase]) * 100));
+      poner(hud.colosoTitulo, "colosoTitulo", "Coloso · fase " + c.fase + " de 3 · " + Math.ceil(pct) + " %");
+      const ancho = pct.toFixed(1) + "%";
+      if (hud.colosoRelleno.style.width !== ancho) hud.colosoRelleno.style.width = ancho;
+      let brazos = "";
+      if (c.fase === 2) {
+        const txt = c.brazos.map(function (b, i) {
+          const nombre = i === 0 ? "Brazo izq." : "Brazo der.";
+          return nombre + " " + (b.vivo ? Math.ceil((Math.max(0, b.vida) / PV_BRAZO) * 100) + " %" : "roto");
+        });
+        brazos = txt.join(" · ");
+      }
+      poner(hud.colosoBrazos, "colosoBrazos", brazos);
     }
 
     function estado() {
@@ -1897,7 +2618,8 @@
     }
 
     const TECLAS_QUE_NO_DESPLAZAN = ["Space"];
-    const TECLAS_DISPARO = ["Space", "KeyF"];
+    // F y J disparan mientras se mantienen (se leen de `teclas` en disparando()). Espacio solo salta (CTL-03, B09).
+    const TECLAS_DISPARO = Object.freeze(["KeyF", "KeyJ"]);
 
     function alBajarTecla(ev) {
       if (destruido) return;
@@ -1914,20 +2636,21 @@
         const t = ev && ev.target;
         const enControl = !!(t && typeof t.closest === "function" && t.closest("button,a,input,textarea,select"));
         if (TECLAS_QUE_NO_DESPLAZAN.indexOf(c) >= 0 && !enControl) prevenir(ev);
+        // En pausa la tecla se registra sin actuar: si sigue pulsada al reanudar, cuenta (CTL-13).
+        if (pausado && !terminado && c) teclas[c] = true;
         return;
       }
-      if (TECLAS_QUE_NO_DESPLAZAN.indexOf(c) >= 0) prevenir(ev);
+      if (TECLAS_QUE_NO_DESPLAZAN.indexOf(c) >= 0 || TECLAS_DISPARO.indexOf(c) >= 0) prevenir(ev);
+      // Espacio salta una vez por pulsación: la repetición automática del sistema no cuenta.
+      if (c === "Space" && !teclas.Space && !(ev && ev.repeat)) saltoPedido = true;
       teclas[c] = true;
       if (TECLAS_ARMA[c]) cambiarArma(TECLAS_ARMA[c]);
       else if (c === "KeyR") recargar();
-      // Espacio o F disparan (sin ratón): mismo efecto que mantener el botón izquierdo.
-      if (TECLAS_DISPARO.indexOf(c) >= 0) disparando = true;
     }
 
     function alSubirTecla(ev) {
       const c = (ev && ev.code) || "";
-      teclas[c] = false;
-      if (TECLAS_DISPARO.indexOf(c) >= 0) disparando = false;
+      if (c) teclas[c] = false;
     }
 
     function alMoverRaton(ev) {
@@ -1943,11 +2666,13 @@
         reanudar();
         return;
       }
-      if (ev.button === 0) disparando = true;
+      // Sin bloqueo del puntero (rechazado o perdido), un clic en el lienzo lo vuelve a pedir.
+      if (!document.pointerLockElement) pedirBloqueo();
+      if (ev.button === 0) fuego.raton = true;
     }
 
     function alSoltarRaton(ev) {
-      if (ev.button === 0) disparando = false;
+      if (ev.button === 0) fuego.raton = false;
     }
 
     // Modo de prueba: el giro sigue el desplazamiento del cursor (clientX/clientY). Sin puntero bloqueado,
@@ -1962,6 +2687,7 @@
     }
 
     function alCambiarBloqueo() {
+      bloqueoPedidoEn = -Infinity;
       if (!document.pointerLockElement && !pausado && !terminado && !destruido) pausar();
     }
 
@@ -2015,15 +2741,19 @@
     escuchar(window, "mousemove", prueba ? alMoverCursorPrueba : alMoverRaton);
     escuchar(window, "keydown", alBajarTecla);
     escuchar(window, "keyup", alSubirTecla);
-    escuchar(window, "blur", pausar);
+    escuchar(window, "blur", alPerderFoco);
+    escuchar(document, "visibilitychange", alCambiarVisibilidad);
     escuchar(window, "resize", ajustarAlCambiarTamano);
     escuchar(document, "pointerlockchange", alCambiarBloqueo);
+    escuchar(document, "pointerlockerror", bloqueoRechazado);
+    // Se observa la raíz (lo que mide ajustarTamano), no el contenedor.
     if (typeof ResizeObserver === "function") {
       observador = new ResizeObserver(ajustarAlCambiarTamano);
-      observador.observe(contenedor);
+      observador.observe(raiz);
     }
 
-    escuchar(window, "pointerdown", alPrimerToque);
+    escuchar(window, "pointerdown", alPunteroVentana);
+    escuchar(window, "pointermove", alPunteroVentana);
 
     actualizarHUD();
     if (typeof window.requestAnimationFrame === "function") {

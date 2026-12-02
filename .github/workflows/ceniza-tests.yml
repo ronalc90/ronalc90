@@ -1,7 +1,9 @@
 name: "Pruebas de CENIZA"
 
-# Ejecuta la suite de node (scripts/ceniza-tests y scripts/games.test.mjs) en cada push y pull request.
-# La prueba de navegador (scripts/ceniza-e2e) no va aquí: necesita Chromium y se ejecuta a mano con npm run e2e.
+# Dos trabajos en cada push y pull request:
+#   - test: la suite de node (scripts/ceniza-tests y scripts/games.test.mjs), sin dependencias.
+#   - navegador: las tres pruebas de navegador de scripts/ceniza-e2e (fase 3D, guardado de la aventura y pantallas)
+#     con Playwright y Chromium headless (WebGL por SwiftShader). Chromium se descarga solo aquí, en la CI.
 on:
   push:
   pull_request:
@@ -26,3 +28,31 @@ jobs:
 
       - name: Pruebas unitarias de CENIZA y de games.mjs
         run: node --test scripts/ceniza-tests/*.mjs scripts/games.test.mjs
+
+  navegador:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      # Sin package-lock.json: se instala la versión fija de package.json (playwright 1.63.0).
+      - name: Instalar Playwright
+        run: npm install --no-audit --no-fund
+
+      - name: Instalar Chromium para Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: Fase 3D (shooter3d.browser.mjs)
+        run: node scripts/ceniza-e2e/shooter3d.browser.mjs
+
+      - name: Guardado de la aventura (aventura-guardado.browser.mjs)
+        if: ${{ !cancelled() }}
+        run: node scripts/ceniza-e2e/aventura-guardado.browser.mjs
+
+      - name: Pantallas y modo de prueba (pantallas.browser.mjs)
+        if: ${{ !cancelled() }}
+        run: node scripts/ceniza-e2e/pantallas.browser.mjs

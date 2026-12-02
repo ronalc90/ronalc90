@@ -449,17 +449,39 @@ test("alMorirVolverFogata pierde los núcleos de la sala actual y mantiene lo de
   assert.equal(vivo.nucleosSala, 5, "un viajero vivo no pierde núcleos");
 });
 
-test("descansarEnFogata consolida núcleos y solo funciona en una sala con fogata", () => {
+test("descansarEnFogata consolida núcleos y solo funciona en una sala con fogata (P1-#13: { ok, partida })", () => {
   let p = N.crearPartida({ semilla: 1 });
   p.nucleosSala = 10;
   p.vida = 40;
-  const r = N.descansarEnFogata(p);
+  const res = N.descansarEnFogata(p);
+  assert.equal(res.ok, true, res.error);
+  const r = res.partida;
   assert.equal(r.nucleos, 10);
   assert.equal(r.nucleosSala, 0);
   assert.equal(r.vida, 100);
   assert.equal(r.ultimaFogata, "Z1.1");
+  // Sin fogata ya no lanza: devuelve { ok: false } con la partida sin cambios.
   const sinFogata = N.entrarSala(p, "Z1.2").partida;
-  assert.throws(() => N.descansarEnFogata(sinFogata), esError("RangeError"));
+  const fallo = N.descansarEnFogata(sinFogata);
+  assert.equal(fallo.ok, false);
+  assert.match(fallo.error, /fogata/);
+  assert.deepEqual(plano(fallo.partida), plano(sinFogata));
+});
+
+test("encenderFogata (AV-05): pasa a ser la última fogata y consolida los núcleos de la sala, sin curar", () => {
+  // Viajero en Z2.1 (fogata de la zona 2) con la fogata de Z1.1 encendida.
+  const p = { ...plano(N.registrarJefeVencido(N.crearPartida({ semilla: 1 }), "guardian-duna").partida), sala: "Z2.1" };
+  p.nucleosSala = 25;
+  p.nucleos = 5;
+  p.vida = 40;
+  const r = N.encenderFogata(p);
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.partida.ultimaFogata, "Z2.1");
+  assert.equal(r.partida.nucleos, 30, "los núcleos de la sala se consolidan");
+  assert.equal(r.partida.nucleosSala, 0);
+  assert.equal(r.partida.vida, 40, "encender no cura: eso es descansar");
+  assert.equal(p.ultimaFogata, "Z1.1", "la partida recibida no cambia");
+  assert.equal(N.encenderFogata({ ...p, sala: "Z2.2" }).ok, false, "sin fogata en la sala");
 });
 
 test("entrarSala: rechaza salas no alcanzables, puertas inexistentes y puertas de jefe cerradas", () => {
@@ -478,7 +500,7 @@ test("entrarSala: rechaza salas no alcanzables, puertas inexistentes y puertas d
   assert.equal(cerrada.ok, false, "la puerta del jefe de Z1 sigue cerrada");
   assert.match(cerrada.error, /zona 1/);
 
-  const abierta = N.registrarJefeVencido(q, "guardian-duna");
+  const abierta = N.registrarJefeVencido(q, "guardian-duna").partida;
   const pasa = N.entrarSala(abierta, "Z2.1");
   assert.equal(pasa.ok, true, pasa.error);
   assert.equal(pasa.partida.sala, "Z2.1");
@@ -486,7 +508,7 @@ test("entrarSala: rechaza salas no alcanzables, puertas inexistentes y puertas d
   // La puerta de Z2 exige al Centinela de cristal de su zona, no al de duna.
   let z2 = { ...plano(abierta), sala: "Z2.JEFE" };
   assert.equal(N.entrarSala(z2, "Z3.1").ok, false, "Guardián de duna no abre la puerta de Z2");
-  z2 = N.registrarJefeVencido(z2, "centinela-cristal");
+  z2 = N.registrarJefeVencido(z2, "centinela-cristal").partida;
   z2 = { ...plano(z2), sala: "Z2.JEFE" };
   assert.equal(N.entrarSala(z2, "Z3.1").ok, true, "el Centinela de cristal sí abre Z3");
 
@@ -496,15 +518,17 @@ test("entrarSala: rechaza salas no alcanzables, puertas inexistentes y puertas d
 
 test("registrarJefeVencido: guardian-chatarra pone faseActual 3d; las XP de zona son las del diseño", () => {
   const p = N.crearPartida({ semilla: 1 });
-  const duna = N.registrarJefeVencido(p, "guardian-duna");
+  const res = N.registrarJefeVencido(p, "guardian-duna");
+  assert.equal(res.ok, true, res.error);
+  const duna = res.partida;
   assert.equal(duna.faseActual, "2d");
   assert.equal(duna.xp, 150);
   assert.deepEqual(plano(duna.jefesVencidos), ["guardian-duna"]);
-  assert.equal(N.registrarJefeVencido(duna, "guardian-duna").xp, 150, "repetir un jefe no da XP");
-  assert.equal(N.registrarJefeVencido(p, "centinela-cristal").xp, 200);
-  assert.equal(N.registrarJefeVencido(p, "forjador").xp, 300);
+  assert.equal(N.registrarJefeVencido(duna, "guardian-duna").partida.xp, 150, "repetir un jefe no da XP");
+  assert.equal(N.registrarJefeVencido(p, "centinela-cristal").partida.xp, 200);
+  assert.equal(N.registrarJefeVencido(p, "forjador").partida.xp, 300);
 
-  const chatarra = N.registrarJefeVencido(p, "guardian-chatarra");
+  const chatarra = N.registrarJefeVencido(p, "guardian-chatarra").partida;
   assert.equal(chatarra.faseActual, "3d");
   assert.equal(chatarra.xp, 400);
   assert.deepEqual(plano(chatarra.jefesVencidos), ["guardian-chatarra"]);
@@ -514,21 +538,163 @@ test("registrarJefeVencido: guardian-chatarra pone faseActual 3d; las XP de zona
   assert.throws(() => N.registrarJefeVencido(p, "inventado"), esError("RangeError"));
 });
 
-test("registrarVictoria pone faseActual victoria solo desde la fase 3D (CA-13)", () => {
+test("registrarVictoria pone faseActual victoria y colosoVencido solo desde la fase 3D (CA-13, DEC-3)", () => {
   const p = N.crearPartida({ semilla: 1 });
-  assert.equal(N.registrarVictoria(p).faseActual, "2d", "en 2D no hay victoria");
-  const en3d = N.registrarJefeVencido(p, "guardian-chatarra");
+  const en2d = N.registrarVictoria(p);
+  assert.equal(en2d.ok, false, "en 2D no hay victoria");
+  assert.equal(en2d.partida.faseActual, "2d");
+  assert.equal(en2d.partida.colosoVencido, false);
+  const en3d = N.registrarJefeVencido(p, "guardian-chatarra").partida;
   assert.equal(en3d.faseActual, "3d");
   const v = N.registrarVictoria(en3d);
-  assert.equal(v.faseActual, "victoria");
+  assert.equal(v.ok, true, v.error);
+  assert.equal(v.partida.faseActual, "victoria");
+  assert.equal(v.partida.colosoVencido, true, "la victoria deja rastro en la partida");
   assert.equal(en3d.faseActual, "3d", "la partida recibida no cambia");
+  assert.equal(en3d.colosoVencido, false);
   assert.equal(p.faseActual, "2d");
+  // Ida y vuelta: una victoria con rastro carga como victoria.
+  const cargada = N.deserializar(N.serializar(v.partida));
+  assert.equal(cargada.ok, true, cargada.error);
+  assert.equal(cargada.partida.faseActual, "victoria");
+});
+
+test("guardado (DEC-3, P1-#7, P1-#104): una «victoria» sin colosoVencido se carga en «3d»; con él, en «victoria»", () => {
+  const en3d = N.registrarJefeVencido(N.crearPartida({ semilla: 1 }), "guardian-chatarra").partida;
+  const manipulada = JSON.parse(N.serializar(en3d));
+  manipulada.partida.faseActual = "victoria";
+  const r = N.deserializar(JSON.stringify(manipulada));
+  assert.equal(r.ok, true, "no se rechaza: se normaliza");
+  assert.equal(r.partida.faseActual, "3d", "vuelve a la fase anterior");
+  assert.equal(r.partida.colosoVencido, false);
+  // Guardado anterior al campo (sin colosoVencido) en victoria: también vuelve a la 3D (riesgo aceptado).
+  const antigua = JSON.parse(N.serializar(en3d));
+  antigua.partida.faseActual = "victoria";
+  delete antigua.partida.colosoVencido;
+  delete antigua.partida.sector3d;
+  delete antigua.partida.sectores3d;
+  delete antigua.partida.tiempoJugado;
+  const a = N.deserializar(JSON.stringify(antigua));
+  assert.equal(a.ok, true, a.error);
+  assert.equal(a.partida.faseActual, "3d");
+  // Decisión 3: «al reentrar en la 3D, empezar por el último sector alcanzado». Una victoria vieja ya llegó al
+  // Coloso y cobró la XP de S1-S3 con el código anterior: se reentra en el Coloso, sin repetir ni recobrar.
+  assert.equal(a.partida.sector3d, "COLOSO", "una victoria sin punto de control reentra en el Coloso");
+  assert.deepEqual(plano(a.partida.sectores3d), ["S1", "S2", "S3", "COLOSO"], "S1-S3 y el Coloso cuentan como superados (su XP ya se cobró)");
+  assert.equal(a.partida.tiempoJugado, 0);
+  assert.equal(N.superarSector3d(a.partida, "S1", "S2", 100).xp, 0, "S1 no vuelve a dar XP");
+  // Vencer otra vez al Coloso no vuelve a cobrar su XP (antes: +1000, de 2200 a 3200).
+  const otraVez = N.superarSector3d(a.partida, "COLOSO", "COLOSO", 1000);
+  assert.equal(otraVez.xp, 0, "el Coloso no vuelve a dar XP");
+  assert.equal(otraVez.partida.xp, a.partida.xp);
+  // Con punto de control en el guardado (formato nuevo, victoria sin colosoVencido), se respeta el suyo.
+  const conControl = JSON.parse(N.serializar(en3d));
+  conControl.partida.faseActual = "victoria";
+  conControl.partida.sector3d = "S2";
+  conControl.partida.sectores3d = ["S1"];
+  const c = N.deserializar(JSON.stringify(conControl));
+  assert.equal(c.ok, true, c.error);
+  assert.equal(c.partida.sector3d, "S2");
+  assert.deepEqual(plano(c.partida.sectores3d), ["S1"]);
+  // Un guardado sin campos 3D que no es de victoria sigue empezando en S1.
+  const en3dVieja = JSON.parse(N.serializar(en3d));
+  delete en3dVieja.partida.sector3d;
+  delete en3dVieja.partida.sectores3d;
+  const b = N.deserializar(JSON.stringify(en3dVieja));
+  assert.equal(b.ok, true, b.error);
+  assert.equal(b.partida.sector3d, "S1", "en la 3D sin campo, el punto de control es S1");
+  assert.deepEqual(plano(b.partida.sectores3d), []);
+  // colosoVencido sin la fase victoria es incoherente.
+  const raro = JSON.parse(N.serializar(en3d));
+  raro.partida.colosoVencido = true;
+  assert.equal(N.deserializar(JSON.stringify(raro)).ok, false);
+});
+
+test("guardado: sector3d, sectores3d y tiempoJugado se validan (COL-09, FL-10, FL-14)", () => {
+  const en3d = plano(N.registrarJefeVencido(N.crearPartida({ semilla: 1 }), "guardian-chatarra").partida);
+  const con = (cambios) => JSON.stringify({ version: N.VERSION, partida: { ...en3d, ...cambios } });
+  assert.equal(N.deserializar(con({ sector3d: "S3", sectores3d: ["S1", "S2"], tiempoJugado: 1234 })).ok, true);
+  assert.equal(N.deserializar(con({ sector3d: "COLOSO" })).ok, true);
+  for (const [nombre, cambios] of Object.entries({
+    "sector inventado": { sector3d: "S4" },
+    "sector no texto": { sector3d: 2 },
+    "sectores repetidos": { sectores3d: ["S1", "S1"] },
+    "sector desconocido en la lista": { sectores3d: ["S9"] },
+    "lista que no es lista": { sectores3d: "S1" },
+    "tiempo negativo": { tiempoJugado: -1 },
+    "tiempo fraccionario": { tiempoJugado: 1.5 },
+    "tiempo texto": { tiempoJugado: "10" },
+  })) {
+    assert.equal(N.deserializar(con(cambios)).ok, false, nombre);
+  }
+  // En 2D no hay punto de control 3D.
+  const en2d = plano(N.crearPartida({ semilla: 1 }));
+  const r = N.deserializar(JSON.stringify({ version: N.VERSION, partida: { ...en2d, sector3d: "S2" } }));
+  assert.equal(r.ok, false);
+});
+
+test("superarSector3d: la XP de un sector se cobra solo la primera vez y el punto de control solo avanza (FL-10)", () => {
+  const en3d = N.registrarJefeVencido(N.crearPartida({ semilla: 1 }), "guardian-chatarra").partida;
+  const a = N.superarSector3d(en3d, "S1", "S2", 90);
+  assert.equal(a.ok, true, a.error);
+  assert.equal(a.xp, 90);
+  assert.equal(a.partida.xp, en3d.xp + 90);
+  assert.equal(a.partida.sector3d, "S2");
+  assert.deepEqual(plano(a.partida.sectores3d), ["S1"]);
+  const otra = N.superarSector3d(a.partida, "S1", "S2", 90);
+  assert.equal(otra.xp, 0, "repetir S1 no da XP");
+  assert.equal(otra.partida.xp, a.partida.xp);
+  const atras = N.superarSector3d({ ...plano(a.partida), sector3d: "S3" }, "S1", "S2", 0);
+  assert.equal(atras.partida.sector3d, "S3", "el punto de control no retrocede");
+  assert.equal(N.superarSector3d(N.crearPartida({ semilla: 1 }), "S1", "S2", 5).ok, false, "solo en la fase 3D");
+  assert.throws(() => N.superarSector3d(en3d, "S7", "S2", 5), esError("RangeError"));
+  assert.throws(() => N.superarSector3d(en3d, "S1", "S2", -5), esError("RangeError"));
+});
+
+test("sumarTiempo suma segundos enteros a tiempoJugado y no cambia la partida recibida", () => {
+  const p = N.crearPartida({ semilla: 1 });
+  assert.equal(p.tiempoJugado, 0);
+  const q = N.sumarTiempo(N.sumarTiempo(p, 30), 12);
+  assert.equal(q.tiempoJugado, 42);
+  assert.equal(p.tiempoJugado, 0);
+  assert.throws(() => N.sumarTiempo(p, 1.5), esError("RangeError"));
+  assert.throws(() => N.sumarTiempo(p, -1), esError("RangeError"));
+});
+
+test("P1-#13: con el viajero muerto, las acciones devuelven { ok: false } y no cambian la partida", () => {
+  let vivo = N.crearPartida({ semilla: 1 });
+  vivo = N.anadirPieza(vivo, pieza("casco"));
+  vivo = N.equipar(vivo, "p1").partida;
+  vivo.consumibles.curacion = 2;
+  vivo.consumibles.bomba = 1;
+  const en3d = N.registrarJefeVencido(vivo, "guardian-chatarra").partida;
+  const muerto = N.danioAJugador(vivo, 1e6);
+  const muerto3d = N.danioAJugador(en3d, 1e6);
+  const casos = {
+    descansarEnFogata: N.descansarEnFogata(muerto),
+    encenderFogata: N.encenderFogata(muerto),
+    registrarVictoria: N.registrarVictoria(muerto3d),
+    registrarEnemigoVencido: N.registrarEnemigoVencido(muerto, "arenero", "hoja"),
+    registrarJefeVencido: N.registrarJefeVencido(muerto, "guardian-duna"),
+    desequipar: N.desequipar(muerto, "casco"),
+    usarConsumible: N.usarConsumible(muerto, "bomba"),
+  };
+  for (const [nombre, r] of Object.entries(casos)) {
+    assert.equal(r.ok, false, nombre + " con el viajero muerto");
+    assert.equal(typeof r.error, "string", nombre + ": error");
+    assert.ok(r.partida && r.partida.muerto === true, nombre + ": devuelve la partida recibida");
+  }
+  // Vivo, las mismas llamadas funcionan.
+  assert.equal(N.descansarEnFogata(vivo).ok, true);
+  assert.equal(N.registrarEnemigoVencido(vivo, "arenero").ok, true);
+  assert.equal(N.desequipar(vivo, "casco").ok, true);
+  assert.equal(N.registrarVictoria(en3d).ok, true);
 });
 
 test("registrarEnemigoVencido da 5 XP al común y 10 al élite; un jefe no entra aquí", () => {
   const p = N.crearPartida({ semilla: 1 });
-  assert.equal(N.registrarEnemigoVencido(p, "arenero").xp, 5);
-  assert.equal(N.registrarEnemigoVencido(p, "escarabajo").xp, 10);
+  assert.equal(N.registrarEnemigoVencido(p, "arenero").partida.xp, 5);
+  assert.equal(N.registrarEnemigoVencido(p, "escarabajo").partida.xp, 10);
   assert.throws(() => N.registrarEnemigoVencido(p, "guardian-duna"), esError("RangeError"));
   assert.throws(() => N.registrarEnemigoVencido(p, "constructor"), esError("RangeError"));
 });
@@ -682,22 +848,22 @@ test("maestriaDe: un nivel por cada 30 usos, máximo 3; RangeError si el arma no
 
 test("registrarEnemigoVencido cuenta usos solo con un arma 2D y no cambia la recompensa", () => {
   const p = N.crearPartida({ semilla: 1 });
-  const sin = N.registrarEnemigoVencido(p, "arenero");
+  const sin = N.registrarEnemigoVencido(p, "arenero").partida;
   assert.equal(sin.xp, 5);
   assert.deepEqual(plano(sin.usos), plano(p.usos), "sin arma no cuenta");
   assert.equal(sin.nucleosSala, 0, "RECOMPENSA_ENEMIGO sigue en 0 núcleos");
   assert.equal(sin.chatarra, 0, "RECOMPENSA_ENEMIGO sigue en 0 chatarra");
 
-  const conArco = N.registrarEnemigoVencido(p, "escarabajo", "arco");
+  const conArco = N.registrarEnemigoVencido(p, "escarabajo", "arco").partida;
   assert.equal(conArco.xp, 10);
   assert.equal(conArco.usos.arco, 1);
   assert.equal(conArco.usos.hoja, 0);
-  assert.equal(N.registrarEnemigoVencido(conArco, "arenero", "arco").usos.arco, 2);
+  assert.equal(N.registrarEnemigoVencido(conArco, "arenero", "arco").partida.usos.arco, 2);
 
-  const tresD = N.registrarEnemigoVencido(p, "arenero", "rifle");
+  const tresD = N.registrarEnemigoVencido(p, "arenero", "rifle").partida;
   assert.deepEqual(plano(tresD.usos), plano(p.usos), "un arma 3D no cuenta");
   assert.equal(tresD.xp, 5, "y no falla");
-  assert.equal(N.registrarEnemigoVencido(p, "arenero", "inventada").xp, 5);
+  assert.equal(N.registrarEnemigoVencido(p, "arenero", "inventada").partida.xp, 5);
   assert.equal(p.usos.arco, 0, "la partida original no cambia");
 });
 
@@ -1085,4 +1251,77 @@ test("forjar: el mensaje de chatarra insuficiente concuerda", () => {
   const r = N.forjar(p, "p1");
   assert.equal(r.ok, false);
   assert.match(r.error, /^Falta chatarra: hacen falta \d+$/);
+});
+
+// ----------------------------------------------------------------- cofres de jefe y consumibles (G4)
+
+test("AV-02: el cofre de jefe no se abre con el jefe vivo; con el jefe vencido, sí", () => {
+  const enSalaJefe = { ...plano(N.crearPartida({ semilla: 3 })), sala: "Z1.JEFE" };
+  const vivo = N.abrirCofre(enSalaJefe, "Z1.JEFE#0", rngSemilla(5));
+  assert.equal(vivo.ok, false);
+  assert.match(vivo.error, /Vence al jefe/);
+  assert.deepEqual(plano(vivo.partida), enSalaJefe, "sin cambios");
+  assert.equal(N.cofreDisponible(enSalaJefe, "Z1.JEFE#0"), false);
+  const vencido = { ...plano(N.registrarJefeVencido(enSalaJefe, "guardian-duna").partida), sala: "Z1.JEFE" };
+  assert.equal(N.cofreDisponible(vencido, "Z1.JEFE#0"), true);
+  const r = N.abrirCofre(vencido, "Z1.JEFE#0", rngSemilla(5));
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.recompensa.tipo, "jefe");
+  // Los cofres que no son de jefe no dependen de ningún jefe.
+  assert.equal(N.cofreDisponible(N.crearPartida({ semilla: 3 }), "Z1.1#0"), true);
+});
+
+test("AV-10: cofreDeJefe y abrirCofre desde otra sala solo valen para cofres de jefe", () => {
+  const p = N.registrarJefeVencido(N.crearPartida({ semilla: 3 }), "guardian-chatarra").partida;
+  assert.equal(p.sala, "Z1.1");
+  assert.equal(N.cofreDeJefe(p, "guardian-chatarra"), "Z4.JEFE#0");
+  const r = N.abrirCofre(p, "Z4.JEFE#0", rngSemilla(2), { desdeOtraSala: true });
+  assert.equal(r.ok, true, r.error);
+  assert.ok(r.partida.cofresAbiertos.includes("Z4.JEFE#0"));
+  assert.equal(N.cofreDeJefe(r.partida, "guardian-chatarra"), null, "ya abierto");
+  assert.equal(N.abrirCofre(p, "Z4.JEFE#0", rngSemilla(2)).ok, false, "sin la opción, solo en su sala");
+  assert.equal(N.abrirCofre(p, "Z1.2#0", rngSemilla(2), { desdeOtraSala: true }).ok, false, "un cofre normal no");
+  const sinJefe = N.crearPartida({ semilla: 3 });
+  assert.equal(N.abrirCofre(sinJefe, "Z4.JEFE#0", rngSemilla(2), { desdeOtraSala: true }).ok, false, "con el jefe vivo no");
+});
+
+test("consolidarNucleos: pasa nucleosSala a nucleos sin cambiar de sala; { ok: false } con el viajero muerto", () => {
+  const p = { ...plano(N.crearPartida({ semilla: 3 })), nucleos: 10, nucleosSala: 167 };
+  const r = N.consolidarNucleos(p);
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.partida.nucleos, 177);
+  assert.equal(r.partida.nucleosSala, 0);
+  assert.equal(r.partida.sala, p.sala);
+  assert.equal(p.nucleosSala, 167, "no muta la entrada");
+  // Tras consolidar, morir ya no los quita (alMorirVolverFogata solo pone nucleosSala a 0).
+  const muerto = N.danioAJugador(r.partida, 1e9);
+  assert.equal(N.alMorirVolverFogata(muerto).nucleos, 177);
+  const m = N.consolidarNucleos({ ...p, muerto: true, vida: 0 });
+  assert.equal(m.ok, false);
+  assert.equal(m.partida.nucleosSala, 167);
+});
+
+test("usarConsumible (AV-01, B11): curación del 40 %, bomba con su efecto y sin unidades { ok: false }", () => {
+  const p = N.crearPartida({ semilla: 1 });
+  const sin = N.usarConsumible(p, "curacion");
+  assert.equal(sin.ok, false, "sin unidades");
+  assert.match(sin.error, /curaciones/);
+  const herido = { ...plano(p), vida: 30, consumibles: { curacion: 2, bomba: 1 } };
+  const c = N.usarConsumible(herido, "curacion");
+  assert.equal(c.ok, true, c.error);
+  assert.equal(c.partida.vida, 70, "30 + 40 % de 100");
+  assert.equal(c.partida.consumibles.curacion, 1);
+  assert.equal(c.efecto.curacion, 40);
+  const casiLleno = N.usarConsumible({ ...herido, vida: 90 }, "curacion");
+  assert.equal(casiLleno.partida.vida, 100, "no pasa del máximo");
+  const lleno = N.usarConsumible({ ...herido, vida: 100 }, "curacion");
+  assert.equal(lleno.ok, false, "con la vida llena no se gasta");
+  assert.equal(lleno.partida.consumibles.curacion, 2);
+  const b = N.usarConsumible(herido, "bomba");
+  assert.equal(b.ok, true, b.error);
+  assert.equal(b.partida.consumibles.bomba, 0);
+  assert.deepEqual(plano(b.efecto), { tipo: "bomba", dano: 60, radio: 96 });
+  assert.equal(N.usarConsumible(b.partida, "bomba").ok, false, "sin bombas");
+  assert.equal(N.usarConsumible(herido, "pocion").ok, false, "tipo desconocido");
+  assert.equal(herido.consumibles.curacion, 2, "la partida recibida no cambia");
 });

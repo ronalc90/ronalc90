@@ -130,7 +130,7 @@ Cada arma de la fase 3D se entrega al entrar a su sector: el rifle en S1, la esc
 
 **Victoria**
 1. El coloso cae sobre la arena. Su calor sube sin prisa, como el humo de una hoguera que nadie vuelve a encender.
-2. Sobre el metal queda tu huella. No apaga la forja ni la alimenta. Ninguna pared guarda el nombre de {nombre}.
+2. Sobre el metal queda tu huella, que no apaga la forja ni la alimenta. Ninguna pared guarda tu nombre, {nombre}.
 
 **Pregunta sin responder para el registro:** ¿Se apagó la forja porque se acabó el metal, o porque alguien dejó de querer alimentarla?
 

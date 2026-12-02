@@ -19,9 +19,19 @@
 //   ultimaFogata, jefesVencidos [jefeId], cofresAbiertos ["salaId#indice"],
 //   muertes, faseActual ("2d" | "3d" | "victoria"), armas [arma 2D] (la hoja viene
 //   desbloqueada), usos {arma: enemigos vencidos con ella}, secretos [salaId] e
-//   historia [clave] (claves de historia ya vistas, sin repetir; ver marcarHistoria) y
-//   ayudas [id] (ayudas de la interfaz ya vistas, de AYUDAS; ver marcarAyuda).
-//   Un guardado v1 sin armas, usos, secretos, historia ni ayudas se carga con sus valores por defecto.
+//   historia [clave] (claves de historia ya vistas, sin repetir; ver marcarHistoria),
+//   ayudas [id] (ayudas de la interfaz ya vistas, de AYUDAS; ver marcarAyuda), colosoVencido (true solo
+//   tras registrarVictoria), sector3d (punto de control de la fase 3D: "S1", "S2", "S3" o "COLOSO"),
+//   sectores3d [sector] (sectores 3D ya superados: su XP ya se cobró), tiempoJugado (segundos enteros
+//   de juego, 2D y 3D, acumulados en cada guardado) y bajas3d {rifle, escopeta, plasma} (enemigos comunes de la
+//   fase 3D vencidos con cada arma en todos los intentos; solo para el resumen de la victoria).
+//   Un guardado v1 sin armas, usos, secretos, historia, ayudas ni los campos de la fase 3D se carga con sus
+//   valores por defecto. Un guardado en "victoria" sin colosoVencido se carga en "3d" (ver completarGuardado).
+//
+// Convención de las funciones que cambian la partida por una acción del viajero: devuelven
+// { ok: true, partida } o { ok: false, partida (la recibida, sin cambios), error }. Con el viajero muerto
+// todas fallan (salvo alMorirVolverFogata y danioAJugador). Un id desconocido (tipo de enemigo, jefe) es un
+// error de programación y lanza RangeError.
 
 (function () {
   "use strict";
@@ -35,6 +45,11 @@
   const VIDA_BASE = 100;          // HP base (decisión D4 del diseño, propuesta)
   const ARMADURA_MAX = 0.6;       // tope de reducción de daño (decisión D2, propuesta)
   const FASES = Object.freeze(["2d", "3d", "victoria"]);
+  // Sectores de la fase 3D en orden (Ceniza3D.ORDEN de shooter3d.js): punto de control de la partida.
+  const SECTORES_3D = Object.freeze(["S1", "S2", "S3", "COLOSO"]);
+  // Armas de la fase 3D (claves de bajas3d y de bajasPorArma en el resumen de Ceniza3D).
+  const ARMAS_3D = Object.freeze(["rifle", "escopeta", "plasma"]);
+  const bajas3dIniciales = () => ({ rifle: 0, escopeta: 0, plasma: 0 });
   const RANURAS = D.RANURAS;
   const ATRIBUTOS = Object.keys(D.ATRIBUTOS);
   const NIVEL_MAX = D.NIVEL_MAX;
@@ -101,7 +116,7 @@
 
   // ----------------------------------------------------------------- XP y nivel
   // Umbral de XP total para llegar al nivel n. El nivel 1 empieza con 0 XP (docs 4.1).
-  const umbralNivel = (n) => (n === 1 ? 0 : D.xpParaNivel(n));
+  const umbralNivel = D.xpParaNivel;
 
   function nivelPorXp(xp) {
     let n = 1;
@@ -295,6 +310,7 @@
 
   // Saca la pieza de una ranura y la pasa al inventario.
   function desequipar(partida, ranura) {
+    if (partida.muerto) return fallo(partida, "El viajero está muerto");
     if (!RANURAS.includes(ranura)) return fallo(partida, "Ranura desconocida: " + String(ranura));
     if (!partida.equipo[ranura]) return fallo(partida, "La ranura está vacía");
     const p = clonar(partida);
@@ -377,6 +393,11 @@
       ayudas: [],
       muertes: 0,
       faseActual: "2d",
+      colosoVencido: false,
+      sector3d: "S1",
+      sectores3d: [],
+      tiempoJugado: 0,
+      bajas3d: bajas3dIniciales(),
     };
     p.vida = statsJugador(p).vidaMax;
     return p;
@@ -498,10 +519,24 @@
       return "ayudas no válidas";
     }
     if (!FASES.includes(p.faseActual)) return "fase no válida";
-    // La fase 3D y la victoria solo existen tras el jefe X (CA-10). La victoria del Coloso no
-    // deja rastro en la partida (registrarVictoria solo cambia faseActual), así que aquí no se
-    // puede exigir: una partida guardada en "victoria" sin Coloso vencido se acepta.
+    // La fase 3D y la victoria solo existen tras el jefe X (CA-10).
     if (p.faseActual !== "2d" && !p.jefesVencidos.includes(JEFE_X)) return "la fase " + p.faseActual + " exige el Guardián de chatarra vencido";
+    // La victoria deja rastro: colosoVencido (registrarVictoria). deserializar normaliza antes una
+    // "victoria" sin rastro a "3d" (completarGuardado), así que aquí solo llega una partida incoherente.
+    if (typeof p.colosoVencido !== "boolean") return "colosoVencido no válido";
+    if (p.colosoVencido !== (p.faseActual === "victoria")) return "colosoVencido no coincide con la fase";
+    // Punto de control de la fase 3D y sectores ya cobrados. En 2D no hay ninguno.
+    if (!SECTORES_3D.includes(p.sector3d)) return "sector3d no válido";
+    if (!Array.isArray(p.sectores3d) || !p.sectores3d.every((s) => SECTORES_3D.includes(s)) ||
+        new Set(p.sectores3d).size !== p.sectores3d.length) {
+      return "sectores3d no válidos";
+    }
+    if (p.faseActual === "2d" && (p.sector3d !== "S1" || p.sectores3d.length > 0)) return "sectores 3D sin la fase 3D";
+    if (!esEntero(p.tiempoJugado, 0, Number.MAX_SAFE_INTEGER)) return "tiempoJugado no válido";
+    if (!esObjeto(p.bajas3d) || Object.keys(p.bajas3d).length !== ARMAS_3D.length ||
+        !ARMAS_3D.every((a) => esEntero(p.bajas3d[a], 0, Number.MAX_SAFE_INTEGER))) {
+      return "bajas3d no válidas";
+    }
     // Sala y fogata deben estar al alcance con los jefes vencidos (CA-10 y puertas con condición).
     if (!salaAlcanzable(p, p.sala)) return "sala no alcanzable con los jefes vencidos";
     if (!salaAlcanzable(p, p.ultimaFogata)) return "última fogata no alcanzable con los jefes vencidos";
@@ -514,17 +549,39 @@
     return JSON.stringify({ version: VERSION, partida });
   }
 
-  // Guardados v1 anteriores a las armas, los usos, los secretos, la historia y las ayudas: se completan con
-  // sus valores por defecto. Devuelve una copia superficial: los campos anidados (inventario, equipo,
-  // listas) se comparten con el objeto recibido, así que quien lo llame no debe modificarlo después.
+  // Guardados v1 anteriores a las armas, los usos, los secretos, la historia, las ayudas y los campos de la
+  // fase 3D: se completan con sus valores por defecto. Devuelve una copia superficial: los campos anidados
+  // (inventario, equipo, listas) se comparten con el objeto recibido, así que quien lo llame no debe
+  // modificarlo después.
+  // Victoria sin Coloso (decisión 3 del dueño): una partida en "victoria" sin colosoVencido no se rechaza,
+  // se normaliza a "3d" (la fase anterior) y vuelve a la fase 3D. Incluye los guardados anteriores a
+  // colosoVencido: una victoria guardada antes de este campo vuelve a la 3D (riesgo aceptado: antes no había
+  // forma de distinguirla de un guardado manipulado). «Al reentrar en la 3D, empezar por el último sector
+  // alcanzado»: si ese guardado no traía punto de control (sector3d), el último alcanzado es el Coloso y los cuatro
+  // sectores, Coloso incluido, cuentan como superados: su XP (también la del Coloso, +1000) ya se cobró con el código
+  // anterior, así que vencerlo otra vez no la vuelve a dar.
   function completarGuardado(p) {
     if (!esObjeto(p)) return p;
     const c = { ...p };
+    const victoriaSinControl = c.faseActual === "victoria" && c.colosoVencido !== true && !tiene(c, "sector3d");
     if (!tiene(c, "armas")) c.armas = ["hoja"];
     if (!tiene(c, "usos")) c.usos = usosIniciales();
     if (!tiene(c, "secretos")) c.secretos = [];
     if (!tiene(c, "historia")) c.historia = [];
     if (!tiene(c, "ayudas")) c.ayudas = [];
+    if (!tiene(c, "colosoVencido")) c.colosoVencido = false;
+    if (!tiene(c, "sector3d")) c.sector3d = "S1";
+    if (!tiene(c, "sectores3d")) c.sectores3d = [];
+    if (!tiene(c, "tiempoJugado")) c.tiempoJugado = 0;
+    if (!tiene(c, "bajas3d")) c.bajas3d = bajas3dIniciales();
+    if (c.faseActual === "victoria" && c.colosoVencido !== true) {
+      c.faseActual = "3d";
+      c.colosoVencido = false;
+      if (victoriaSinControl) {
+        c.sector3d = "COLOSO";
+        c.sectores3d = SECTORES_3D.slice();
+      }
+    }
     return c;
   }
 
@@ -546,18 +603,41 @@
   }
 
   // ----------------------------------------------------------------- cofres
+  // Un cofre de jefe (tipo "jefe") solo se abre con el jefe de su sala vencido (AV-02). Los demás, siempre.
+  // false si el cofre no existe.
+  function cofreDisponible(partida, cofreId) {
+    const hallado = cofreDe(cofreId);
+    if (!hallado) return false;
+    if (hallado.cofre.tipo !== "jefe") return true;
+    const jefes = M.salaPorId(hallado.salaId).enemigos.filter((e) => M.TIPOS_ENEMIGO[e.tipo].clase === "jefe");
+    return jefes.every((e) => partida.jefesVencidos.includes(e.tipo));
+  }
+
+  // Id del cofre de jefe ("salaId#indice") sin abrir de la sala del jefe `jefeId`, o null si no hay.
+  function cofreDeJefe(partida, jefeId) {
+    const sala = M.SALAS.find((x) => x.enemigos.some((e) => e.tipo === jefeId));
+    if (!sala) return null;
+    const i = sala.cofres.findIndex((c, k) => c.tipo === "jefe" && !partida.cofresAbiertos.includes(sala.id + "#" + k));
+    return i < 0 ? null : sala.id + "#" + i;
+  }
+
   // Abre un cofre de la sala actual. Da XP, núcleos (sin consolidar), chatarra, una pieza
   // y un consumible según la tabla 8.1. La suerte se acota a 100 (límite de datos.js).
   // Núcleos y chatarra: la tabla da la base y los modificadores "Núcleos" y
   // "Chatarra" de las piezas equipadas suman su % (conBonoRecurso, docs 5.1 y 8.1).
   // recompensa.nucleos y recompensa.chatarra son el total ganado (base + bono); nucleosBono y
   // chatarraBono son solo el bono. La tirada no cambia: el bono no gasta rng.
-  function abrirCofre(partida, cofreId, rng) {
+  // Un cofre de jefe solo se abre con su jefe vencido (cofreDisponible, AV-02).
+  // opciones.desdeOtraSala (solo cofres de jefe): lo abre aunque el viajero no esté en su sala. Lo usa la
+  // interfaz al vencer al jefe X, cuya caída lleva a la fase 3D sin dejar volver a por el cofre (AV-10).
+  function abrirCofre(partida, cofreId, rng, opciones) {
     const r = obtenerRng(rng);
     if (partida.muerto) return fallo(partida, "El viajero está muerto");
     const hallado = cofreDe(cofreId);
-    if (!hallado || hallado.salaId !== partida.sala) return fallo(partida, "Cofre no encontrado en esta sala");
+    const otraSala = Boolean(opciones && opciones.desdeOtraSala) && hallado !== null && hallado.cofre.tipo === "jefe";
+    if (!hallado || (hallado.salaId !== partida.sala && !otraSala)) return fallo(partida, "Cofre no encontrado en esta sala");
     if (partida.cofresAbiertos.includes(cofreId)) return fallo(partida, "El cofre ya está abierto");
+    if (!cofreDisponible(partida, cofreId)) return fallo(partida, "Vence al jefe para abrirlo");
     const zona = M.salaPorId(hallado.salaId).zona;
     const suerte = Math.min(SUERTE_MAX, statsJugador(partida).suerte);
     // D.abrirCofre aplica las tablas 8.1 y 8.2 y el reparto de curación y bomba.
@@ -689,39 +769,91 @@
   // ----------------------------------------------------------------- enemigos y jefes
   // XP y recompensas de un enemigo común o élite. Los jefes van por registrarJefeVencido.
   // arma (opcional): si es un arma 2D, suma 1 a usos[arma] (base de la maestría). Sin arma o con
-  // otra arma no cuenta y no falla.
+  // otra arma no cuenta y no falla. { ok, partida } o { ok: false } con el viajero muerto (P1-#13): la
+  // interfaz aplica las muertes de enemigos antes que el daño del mismo paso, así que un golpe que mata al
+  // enemigo en el mismo fotograma en que cae el viajero sí cuenta (aventura-ui.js, aplicarEventos).
   function registrarEnemigoVencido(partida, tipo, arma) {
     if (!tiene(M.TIPOS_ENEMIGO, tipo) || M.TIPOS_ENEMIGO[tipo].clase === "jefe") {
       throw new RangeError("Enemigo común o élite desconocido: " + String(tipo));
     }
+    if (partida.muerto) return fallo(partida, "El viajero está muerto");
     const clase = M.TIPOS_ENEMIGO[tipo].clase;
     const p = ganarXp(partida, XP_ENEMIGO[clase]);
     p.nucleosSala += RECOMPENSA_ENEMIGO[clase].nucleos;
     p.chatarra += RECOMPENSA_ENEMIGO[clase].chatarra;
     if (ARMAS_2D.includes(arma)) p.usos[arma] += 1;
-    return p;
+    return exito(p);
   }
 
   // Derrota de un jefe: XP de su zona y desbloqueo de la siguiente zona (por jefesVencidos).
-  // Si es el Guardián de chatarra (jefe X), la fase pasa a 3D. Repetir un jefe no da XP.
+  // Si es el Guardián de chatarra (jefe X), la fase pasa a 3D. Repetir un jefe no da XP ni cambia nada
+  // ({ ok: true } con la misma partida copiada). { ok: false } con el viajero muerto.
   function registrarJefeVencido(partida, jefeId) {
     if (!tiene(M.TIPOS_ENEMIGO, jefeId) || M.TIPOS_ENEMIGO[jefeId].clase !== "jefe") {
       throw new RangeError("Jefe desconocido: " + String(jefeId));
     }
+    if (partida.muerto) return fallo(partida, "El viajero está muerto");
     const jefe = M.TIPOS_ENEMIGO[jefeId];
     const p = clonar(partida);
-    if (p.jefesVencidos.includes(jefeId)) return p;
+    if (p.jefesVencidos.includes(jefeId)) return exito(p);
     p.jefesVencidos.push(jefeId);
     const conXp = ganarXp(p, xpDeJefe(jefe.zona));
     if (jefe.jefeX === true) conXp.faseActual = "3d";
-    return conXp;
+    return exito(conXp);
   }
 
-  // Derrota del Coloso final: la partida queda en victoria. Solo cuenta desde la fase 3D (CA-13);
-  // fuera de 3D devuelve la partida sin cambios. Devuelve la partida sin envolver: la interfaz no comprueba .ok aquí.
+  // Derrota del Coloso final: la partida queda en victoria y con colosoVencido (el rastro que exige la carga,
+  // decisión 3 del dueño). Solo cuenta desde la fase 3D (CA-13): fuera de 3D, o con el viajero muerto,
+  // devuelve { ok: false } con la partida sin cambios.
   function registrarVictoria(partida) {
+    if (partida.muerto) return fallo(partida, "El viajero está muerto");
+    if (partida.faseActual !== "3d") return fallo(partida, "La victoria solo cuenta desde la fase 3D");
     const p = clonar(partida);
-    if (p.faseActual === "3d") p.faseActual = "victoria";
+    p.faseActual = "victoria";
+    p.colosoVencido = true;
+    p.sector3d = "COLOSO";
+    return exito(p);
+  }
+
+  // ----------------------------------------------------------------- fase 3D: punto de control, XP y tiempo
+  // Al superar un sector de la fase 3D (vigilar3d de aventura-ui.js). `sector` es el que se deja atrás y
+  // `siguiente` el nuevo punto de control. La XP ganada en el sector (`xp`) se cobra solo la primera vez que
+  // se supera (FL-10, sin farmeo); las siguientes no da nada. Devuelve { ok, partida, xp } con la XP cobrada.
+  function superarSector3d(partida, sector, siguiente, xp) {
+    if (!SECTORES_3D.includes(sector) || !SECTORES_3D.includes(siguiente)) {
+      throw new RangeError("Sector 3D desconocido: " + String(sector) + " / " + String(siguiente));
+    }
+    if (!esEntero(xp, 0, Number.MAX_SAFE_INTEGER)) throw new RangeError("La XP debe ser un entero no negativo");
+    if (partida.muerto) return fallo(partida, "El viajero está muerto");
+    if (partida.faseActual !== "3d") return fallo(partida, "Los sectores 3D solo cuentan en la fase 3D");
+    const nuevo = !partida.sectores3d.includes(sector);
+    let p = clonar(partida);
+    if (nuevo) {
+      p.sectores3d.push(sector);
+      p = ganarXp(p, xp);
+    }
+    if (SECTORES_3D.indexOf(siguiente) > SECTORES_3D.indexOf(p.sector3d)) p.sector3d = siguiente;
+    return { ok: true, partida: p, xp: nuevo ? xp : 0 };
+  }
+
+  // Suma a bajas3d las bajas de un intento 3D (bajasPorArma del resumen de Ceniza3D) para el resumen de la victoria
+  // (G5-07: bajas y arma favorita de todos los intentos, no solo del último). Solo cuenta enteros >= 0 de rifle,
+  // escopeta y plasma; lo demás se ignora. No cambia nada del juego.
+  function sumarBajas3d(partida, porArma) {
+    const p = clonar(partida);
+    if (!esObjeto(porArma)) return p;
+    for (const a of ARMAS_3D) {
+      const n = porArma[a];
+      if (esEntero(n, 0, Number.MAX_SAFE_INTEGER)) p.bajas3d[a] += n;
+    }
+    return p;
+  }
+
+  // Suma segundos enteros de juego a tiempoJugado (FL-14). Lanza RangeError si no es un entero >= 0.
+  function sumarTiempo(partida, segundos) {
+    if (!esEntero(segundos, 0, Number.MAX_SAFE_INTEGER)) throw new RangeError("Los segundos deben ser un entero no negativo");
+    const p = clonar(partida);
+    p.tiempoJugado += segundos;
     return p;
   }
 
@@ -748,6 +880,17 @@
     p.nucleos += p.nucleosSala;
     p.nucleosSala = 0;
     p.sala = salaId;
+    return exito(p);
+  }
+
+  // Consolida los núcleos de la sala sin cambiar de sala (igual que al cruzar una puerta). Se usa al dejar la 2D
+  // sin cruzar ninguna puerta: tras abrir solo el cofre del jefe X y al entrar en la fase 3D, para que una caída
+  // en la 3D (alMorirVolverFogata pone nucleosSala a 0) no borre lo ganado. { ok: false } con el viajero muerto.
+  function consolidarNucleos(partida) {
+    if (partida.muerto) return fallo(partida, "El viajero está muerto: vuelve a la fogata");
+    const p = clonar(partida);
+    p.nucleos += p.nucleosSala;
+    p.nucleosSala = 0;
     return exito(p);
   }
 
@@ -783,19 +926,52 @@
     return p;
   }
 
-  // Enciende la fogata de la sala actual: consolida núcleos, guarda la fogata y
-  // restaura la vida. Lanza RangeError si la sala no tiene fogata o el viajero está muerto
-  // (antes hay que volver a la fogata con alMorirVolverFogata).
-  function descansarEnFogata(partida) {
+  // Enciende la fogata de la sala actual (AV-05): pasa a ser la última fogata (donde se vuelve al morir y
+  // donde aparece una partida cargada) y consolida los núcleos de la sala. No cura: eso es descansar.
+  // { ok: false } si la sala no tiene fogata o el viajero está muerto.
+  function encenderFogata(partida) {
     const sala = M.salaPorId(partida.sala);
-    if (!sala || sala.fogata === null) throw new RangeError("No hay fogata en " + partida.sala);
-    if (partida.muerto) throw new RangeError("El viajero está muerto: usa alMorirVolverFogata");
+    if (!sala || sala.fogata === null) return fallo(partida, "No hay fogata en " + partida.sala);
+    if (partida.muerto) return fallo(partida, "El viajero está muerto: vuelve a la fogata");
     const p = clonar(partida);
     p.nucleos += p.nucleosSala;
     p.nucleosSala = 0;
     p.ultimaFogata = partida.sala;
+    return exito(p);
+  }
+
+  // Descansa en la fogata de la sala actual: la enciende (encenderFogata) y restaura la vida.
+  // { ok: false } si la sala no tiene fogata o el viajero está muerto (antes hay que volver a la
+  // fogata con alMorirVolverFogata).
+  function descansarEnFogata(partida) {
+    const r = encenderFogata(partida);
+    if (!r.ok) return r;
+    const p = r.partida;
     p.vida = statsJugador(p).vidaMax;
-    return p;
+    return exito(p);
+  }
+
+  // ----------------------------------------------------------------- consumibles
+  // Usa un consumible (AV-01, datos.js CONSUMIBLES). "curacion" cura el 40 % de la vida máxima (redondeado,
+  // sin pasar del máximo) y no se gasta con la vida llena. "bomba" se gasta y devuelve en `efecto` el daño y
+  // el radio en píxeles, que aplica la interfaz a los enemigos cercanos.
+  // { ok, partida, efecto } o { ok: false } sin unidades, con el viajero muerto o con un tipo desconocido.
+  function usarConsumible(partida, tipo) {
+    if (tipo !== "curacion" && tipo !== "bomba") return fallo(partida, "Consumible desconocido: " + String(tipo));
+    if (partida.muerto) return fallo(partida, "El viajero está muerto");
+    if (partida.consumibles[tipo] < 1) {
+      return fallo(partida, tipo === "curacion" ? "No te quedan curaciones" : "No te quedan bombas");
+    }
+    const vidaMax = statsJugador(partida).vidaMax;
+    if (tipo === "curacion" && partida.vida >= vidaMax) return fallo(partida, "Ya tienes la vida llena");
+    const p = clonar(partida);
+    p.consumibles[tipo] -= 1;
+    if (tipo === "curacion") {
+      const antes = p.vida;
+      p.vida = Math.min(vidaMax, p.vida + Math.round(vidaMax * D.CONSUMIBLES.curacion.curaFraccion));
+      return { ok: true, partida: p, efecto: { tipo, curacion: p.vida - antes } };
+    }
+    return { ok: true, partida: p, efecto: { tipo, dano: D.CONSUMIBLES.bomba.dano, radio: D.CONSUMIBLES.bomba.radioPx } };
   }
 
   // ----------------------------------------------------------------- HUD y exportación
@@ -821,11 +997,14 @@
       consumibles: clonar(partida.consumibles),
       muertes: partida.muertes,
       jefesVencidos: partida.jefesVencidos.slice(),
+      sector3d: partida.sector3d,
+      tiempoJugado: partida.tiempoJugado,
     };
   }
 
   globalThis.CenizaAventuraNucleo = congelar({
     VERSION,
+    SECTORES_3D,
     VIDA_BASE,
     ARMADURA_MAX,
     COSTO_RESPEC,
@@ -846,6 +1025,8 @@
     desequipar,
     forjar,
     abrirCofre,
+    cofreDisponible,
+    cofreDeJefe,
     comprarArma,
     maestriaDe,
     recogerSecreto,
@@ -855,11 +1036,17 @@
     registrarEnemigoVencido,
     registrarJefeVencido,
     registrarVictoria,
+    superarSector3d,
+    sumarTiempo,
+    sumarBajas3d,
     entrarSala,
     puertaAbierta,
     danioAJugador,
     alMorirVolverFogata,
+    encenderFogata,
+    consolidarNucleos,
     descansarEnFogata,
+    usarConsumible,
     resumen,
   });
 })();
