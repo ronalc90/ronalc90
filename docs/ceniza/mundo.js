@@ -88,14 +88,15 @@
     },
     {
       id: "Z1.2", zona: 1, orden: 2, nombre: "Cresta del viento",
-      plataformas: [SUELO, { x: 300, y: 320, w: 180, h: 20 }, { x: 620, y: 240, w: 200, h: 20 }],
+      // B05/AV-04: a y 320 y 240 quedaban a 120 y 80 px, más que el salto real (≈ 116,7 px con saltoV 700).
+      plataformas: [SUELO, { x: 300, y: 340, w: 180, h: 20 }, { x: 620, y: 260, w: 200, h: 20 }],
       puertas: [
         { x: 0, y: 344, ancho: 32, alto: 96, destino: "Z1.1" },
         { x: 928, y: 344, ancho: 32, alto: 96, destino: "Z1.3" },
       ],
       fogata: null,
       cofres: [{ x: 760, y: 440, tipo: "raro" }],
-      enemigos: [{ tipo: "escarabajo", x: 520, y: 440 }, { tipo: "arenero", x: 380, y: 320 }],
+      enemigos: [{ tipo: "escarabajo", x: 520, y: 440 }, { tipo: "arenero", x: 380, y: 340 }],
       secreto: null,
     },
     {
@@ -147,7 +148,7 @@
         SUELO,
         { x: 140, y: 300, w: 180, h: 20 },
         { x: 460, y: 360, w: 120, h: 20 },
-        { x: 640, y: 240, w: 200, h: 20 },
+        { x: 640, y: 260, w: 200, h: 20 },   // B06: a y 240 quedaba a 120 px de la de y 360 (fuera de alcance)
       ],
       puertas: [
         { x: 0, y: 344, ancho: 32, alto: 96, destino: "Z2.1" },
@@ -156,7 +157,7 @@
       fogata: null,
       cofres: [{ x: 820, y: 440, tipo: "comun" }],
       enemigos: [{ tipo: "reflejo", x: 250, y: 300 }, { tipo: "astilla", x: 500, y: 360 }],
-      secreto: { x: 720, y: 240, recompensa: "nucleos" },
+      secreto: { x: 720, y: 260, recompensa: "nucleos" },
     },
     {
       id: "Z2.3", zona: 2, orden: 3, nombre: "Catedral rota",

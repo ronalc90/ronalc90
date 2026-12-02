@@ -281,3 +281,126 @@ test("salaPorId, caminoHasta y cofresDeZona devuelven lo esperado", () => {
   assert.ok(cofres.every((c) => porId.get(c.salaId).zona === 1));
   assert.deepEqual(plano(M.cofresDeZona(9)), []);
 });
+
+// ----------------------------------------------------------------- alcance con la física real (B05, B06, AV-04)
+// Física del viajero de aventura-ui.js (FISICA, VIAJERO y PASO, expuestos en CenizaAventuraUI): se cargan los
+// scripts de la aventura en un contexto aparte y se replica fisicaViajero (andar, gravedad y aterrizaje en
+// plataformas de una cara, a pasos de 1/60 s). La réplica se contrasta con el motor real en aventura-ui.smoke.mjs
+// («salto real»). Se usan andar, saltar y una esquiva (K) en el aire, sin bonos de velocidad: lo que tiene
+// cualquier viajero desde el principio. Z1.1 y Z2.1 necesitan la esquiva para la plataforma más alta.
+const ctxUI = {};
+for (const archivo of ["datos.js", "mundo.js", "personaje-ui.js", "aventura-nucleo.js", "historia.js", "aventura-ui.js"]) {
+  vm.runInNewContext(fs.readFileSync(path.join(RAIZ, "docs", "ceniza", archivo), "utf8"), ctxUI, { filename: archivo });
+}
+const { FISICA, VIAJERO, PASO } = ctxUI.CenizaAventuraUI;
+const MARGEN = 5;   // px de margen mínimo sobre la altura del salto
+
+// Altura máxima del salto real: misma integración que fisicaViajero (vy += g·dt, luego y += vy·dt).
+function alturaSalto() {
+  let y = 0;
+  let vy = -FISICA.saltoV;
+  let min = 0;
+  for (let f = 0; f < 240 && vy < FISICA.caidaMax; f++) {
+    vy = Math.min(FISICA.caidaMax, vy + FISICA.gravedad * PASO);
+    y += vy * PASO;
+    min = Math.min(min, y);
+    if (vy > 0 && y > 0) break;
+  }
+  return -min;
+}
+const ALTURA = alturaSalto();
+
+const pisaPlat = (p, x) => x + VIAJERO.ancho / 2 > p.x && x - VIAJERO.ancho / 2 < p.x + p.w;
+
+// Trayectoria desde (x0, y0) con dirección d (-1, 0, 1), saltando o dejándose caer, con una esquiva opcional en
+// el fotograma kEsquiva (como fisicaViajero: avanza esquivaV en x y vy = 0 mientras dura). Devuelve la plataforma
+// donde aterriza (distinta de la de salida si cae andando) o null.
+function trayectoria(sala, x0, y0, d, saltar, kEsquiva) {
+  let x = x0;
+  let y = y0;
+  let vy = saltar ? -FISICA.saltoV : 0;
+  let esquivaT = 0;
+  for (let f = 0; f < 240; f++) {
+    if (f === kEsquiva && d !== 0) esquivaT = FISICA.esquivaT;
+    if (esquivaT > 0) {
+      x = Math.min(VIAJERO.xMax, Math.max(VIAJERO.xMin, x + d * FISICA.esquivaV * PASO));
+      esquivaT -= PASO;
+      vy = 0;
+      continue;
+    }
+    x = Math.min(VIAJERO.xMax, Math.max(VIAJERO.xMin, x + d * FISICA.andar * PASO));
+    vy = Math.min(FISICA.caidaMax, vy + FISICA.gravedad * PASO);
+    const previoY = y;
+    y += vy * PASO;
+    if (vy >= 0) {
+      let destino = null;
+      for (const p of sala.plataformas) {
+        if (previoY <= p.y + 0.01 && y >= p.y && pisaPlat(p, x)) {
+          if (!destino || p.y < destino.y) destino = p;
+        }
+      }
+      if (destino && !(f === 0 && !saltar && destino.y === y0)) return destino;
+    }
+  }
+  return null;
+}
+
+// Plataformas alcanzables desde el suelo. Un salto solo cuenta si sube como mucho ALTURA − MARGEN px.
+function alcanzables(sala) {
+  const suelo = sala.plataformas.findIndex((p) => p.y === 440);
+  const vistas = new Set([suelo]);
+  const cola = [suelo];
+  while (cola.length > 0) {
+    const origen = sala.plataformas[cola.shift()];
+    for (let x = Math.max(VIAJERO.xMin, origen.x - 13); x <= Math.min(VIAJERO.xMax, origen.x + origen.w + 13); x += 2) {
+      if (!pisaPlat(origen, x)) continue;
+      for (const d of [-1, 0, 1]) {
+        for (const saltar of [true, false]) {
+          if (!saltar && d === 0) continue;
+          for (const k of [null, 0, 5, 10, 15, 20, 25, 30, 35]) {
+            const p = trayectoria(sala, x, origen.y, d, saltar, k);
+            if (!p || (saltar && origen.y - p.y > ALTURA - MARGEN)) continue;
+            const j = sala.plataformas.indexOf(p);
+            if (!vistas.has(j)) {
+              vistas.add(j);
+              cola.push(j);
+            }
+          }
+        }
+      }
+    }
+  }
+  return vistas;
+}
+
+test("física real: el salto llega a ≈ 116,7 px (saltoV 700) y las plataformas a 110 px quedan con 6,7 px de margen (B06)", () => {
+  assert.equal(FISICA.saltoV, 700);
+  assert.ok(Math.abs(ALTURA - 116.67) < 0.01, `altura del salto ${ALTURA}`);
+  assert.ok(ALTURA - 110 >= 6.6, "margen sobre las plataformas a 110 px del suelo (y = 330)");
+});
+
+test("alcance (B05, AV-04): toda plataforma con enemigo, cofre o secreto se alcanza andando, saltando y esquivando, con ≥ 5 px de margen", () => {
+  const fuera = [];
+  for (const sala of SALAS) {
+    const ok = alcanzables(sala);
+    const sobre = (o) => sala.plataformas.findIndex((p) => Math.abs(p.y - o.y) <= 1 && o.x >= p.x && o.x <= p.x + p.w);
+    const cosas = [
+      ...sala.cofres.map((c, i) => ["cofre#" + i, c]),
+      ...sala.enemigos.map((e) => ["enemigo " + e.tipo, e]),
+      ...(sala.secreto ? [["secreto", sala.secreto]] : []),
+    ];
+    for (const [nombre, o] of cosas) {
+      if (!ok.has(sobre(o))) fuera.push(sala.id + " " + nombre + " (" + o.x + ", " + o.y + ")");
+    }
+  }
+  assert.deepEqual(fuera, [], "fuera de alcance");
+});
+
+test("alcance: Z1.2 y Z2.2 tienen sus plataformas a 100 px de su apoyo (antes 120: el secreto de Z2.2 era inalcanzable)", () => {
+  const z12 = porId.get("Z1.2").plataformas;
+  assert.deepEqual(z12.slice(1).map((p) => p.y), [340, 260]);
+  const z22 = porId.get("Z2.2");
+  assert.equal(z22.plataformas[3].y, 260);
+  assert.equal(z22.secreto.y, 260);
+  assert.equal(porId.get("Z1.2").enemigos.find((e) => e.tipo === "arenero").y, 340, "el arenero baja con su plataforma");
+});

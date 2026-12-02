@@ -66,6 +66,8 @@ function escribirPagina(dir) {
     contenedor: document.getElementById("c"),
     sectorInicial: q.get("sector") || "S1",
     semilla: Number(q.get("semilla") || 7),
+    // bonos=equipado: los del viajero equipado de la aventura (solo en el recorrido completo, ver comprobarRecorrido).
+    bonos: q.get("bonos") === "equipado" ? { vida: 40, dano: 20 } : undefined,
     onVictoria: (r) => window.__eventos.victorias.push(r),
     onCaida: (r) => window.__eventos.caidas.push(r),
     onSalir: (r) => window.__eventos.salidas.push(r),
@@ -205,8 +207,11 @@ function decidir(v, e, b) {
     plan.pitch = 0;
   }
 
-  // Arma: la del sector; en el Coloso, el rifle primero. Se cambia si no está en la mano.
-  const orden = (v.arena ? ["rifle", "plasma", "escopeta"] : [ARMA_SECTOR[v.sector], "rifle", "plasma", "escopeta"]).filter(Boolean);
+  // Arma: la del sector; en el Coloso, el rifle primero. Se cambia si no está en la mano. La escopeta (14 m) solo si
+  // hay alguien a menos de 12 m: las torretas y exploradores del fondo del tramo se tiran con el rifle.
+  let armaSector = ARMA_SECTOR[v.sector];
+  if (armaSector === "escopeta" && !v.enemigos.some((en) => Math.hypot(en.x - j.x, en.z - j.z) < 12)) armaSector = "rifle";
+  const orden = (v.arena ? ["rifle", "plasma", "escopeta"] : [armaSector, "rifle", "plasma", "escopeta"]).filter(Boolean);
   const deseada = orden.find((id) => e.armas.includes(id) && !b.vacia.has(id)) || e.arma;
   if (deseada && deseada !== e.arma && ARMA_TECLA[deseada]) plan.tecla = ARMA_TECLA[deseada];
 
@@ -231,11 +236,28 @@ function decidir(v, e, b) {
       empujar(ux, uz, 4);
     }
   }
+  // Cuerpo a cuerpo: se aparta de los asaltos (alcance 1,8 m) y de los élites (alcance 2,5 m) a menos de 3,2 m: los
+  // golpes se preparan 0,35 s y fallan si el viajero ya no está a su alcance.
   for (const en of v.enemigos) {
-    if ((en.tipo === "asalto" || en.tipo === "elite") && Math.hypot(j.x - en.x, j.z - en.z) < 3.2) {
+    const radio = en.tipo === "elite" || en.tipo === "asalto" ? 3.2 : 0;
+    const d = Math.hypot(j.x - en.x, j.z - en.z);
+    if (d < radio) {
       const [ux, uz] = hacia(en.x, en.z, j.x, j.z);
       empujar(ux, uz, 1.5);
     }
+  }
+  // Élite a menos de 16 m: corre de lado respecto a él, cambiando de lado junto a las paredes. Su carga va recta hacia
+  // donde estaba el viajero al terminar de prepararse (0,6 s): de lado, a 6,5 m/s, ya no está allí.
+  let elite = null;
+  for (const en of v.enemigos) {
+    const d = Math.hypot(j.x - en.x, j.z - en.z);
+    if (en.tipo === "elite" && d < 16 && (!elite || d < elite.d)) elite = { en, d };
+  }
+  if (elite) {
+    const [ux, uz] = hacia(elite.en.x, elite.en.z, j.x, j.z);
+    if (!b.lado) b.lado = 1;
+    if (j.x * -uz * b.lado > 0 && Math.abs(j.x) > 4) b.lado = -b.lado;
+    empujar(-uz * b.lado, ux * b.lado, 2);
   }
   // Balas enemigas que pasarían cerca en el próximo 1,8 s: esquivar hacia el lado con más margen.
   for (const bl of v.balas) {
@@ -251,12 +273,34 @@ function decidir(v, e, b) {
       empujar(lx * lado, lz * lado, 3);
     }
   }
-  if (v.arena && v.coloso && v.coloso.fase === 2) {
-    // Fase 2: el misil guiado vive 4 s a 9 m/s (unos 36 m) y se dispara desde unos 37 m del borde sur de la arena.
-    // Pegado a ese borde no lo alcanza. Desde allí el rifle (60 m) sigue llegando a los brazos.
-    empujar(clamp((1.2 * Math.sin(e.tiempo * 0.8) - j.x) / 2, -1, 1), clamp((22 - j.z) / 2, -1, 1), 1);
-  } else if (v.arena) {
-    empujar(clamp((4 * Math.sin(e.tiempo * 1.1) - j.x) / 2, -1, 1), clamp((6 - j.z) / 3, -1, 1), 1);
+  if (!v.arena) {
+    // Lejos de las paredes y de las columnas del pasillo (x = ±6,3; z = 6, -5, -16...), que paran los disparos.
+    if (Math.abs(j.x) > 4.5) empujar(-Math.sign(j.x), 0, 2 * (Math.abs(j.x) - 4.5));
+    for (let zc = 6; zc > -80; zc -= 11) {
+      for (const xc of [-6.3, 6.3]) {
+        const d = Math.hypot(j.x - xc, j.z - zc);
+        if (d < 2.5) {
+          const [ux, uz] = hacia(xc, zc, j.x, j.z);
+          empujar(ux, uz, 2 * (2.5 - d));
+        }
+      }
+    }
+  }
+  // Arena sin refugios (los misiles de la fase 2 llegan a todo el borde): el viajero orbita alrededor del centro de la
+  // arena a 9 m, con el Coloso delante, y cambia de sentido a ritmo irregular (tramos de 4 s), porque el barrido
+  // apunta con adelanto a quien corre siempre hacia el mismo lado. Con la vida baja va a por el botiquín de la arena.
+  if (v.arena) {
+    const tramoOrbita = Math.floor(e.tiempo / 4);
+    const sentido = (tramoOrbita * 7919) % 3 === 0 ? -1 : (tramoOrbita % 2 ? 1 : -1);
+    const ang = Math.atan2(j.x, j.z);
+    const angObj = clamp(ang + sentido * 0.6, -1.2, 1.2);   // arco frontal: de -69° a 69° respecto al sur
+    const ox = 9 * Math.sin(angObj), oz = 2 + 9 * Math.cos(angObj);
+    empujar(clamp((ox - j.x) / 2, -1, 1), clamp((oz - j.z) / 2, -1, 1), 1);
+    const botiquin = v.pickups.find((p) => p.tipo === "botiquin");
+    if (botiquin && j.vida < 60) {
+      const [ux, uz] = hacia(j.x, j.z, botiquin.x, botiquin.z);
+      empujar(ux, uz, 1.5);
+    }
   } else if (vivos > 0 || v.oleadaActiva >= 0) {
     // Se queda cerca de la entrada de la oleada activa, con los enemigos delante; la escopeta se acerca más.
     const zE = v.zonaPuerta !== null ? v.zonaPuerta + TRAMO : j.z;
@@ -292,11 +336,33 @@ function decidir(v, e, b) {
     plan.dy = -(plan.pitch - j.pitch) / SENSIBILIDAD;
   }
   plan.frames = vivos > 0 || v.arena ? 12 : 30;   // 0,2 s o 0,5 s de juego por paso
+  // Con una bala o un misil a menos de 8 m, decide cada 4 fotogramas para esquivarlo a tiempo.
+  if (v.balas.some((bl) => Math.hypot(bl.x - j.x, bl.z - j.z) < 8)) plan.frames = 4;
   return plan;
 }
 
 // Aplica el plan con entradas de Playwright: teclado (down/up/press) y ratón (move/down/up).
 async function aplicar(pagina, plan, b) {
+  // El cursor no puede salir de la ventana (unos ±1,4 rad de giro desde el centro). Si el giro pedido lo llevaría al
+  // borde, el bot hace lo que haría un jugador con el ratón: pausa (Esc), lleva el cursor al centro (en pausa el
+  // juego no gira) y reanuda con «Continuar». Antes suelta teclas y botón, que la pausa también suelta.
+  if (plan.dx !== undefined) {
+    const x = b.cursor.x + plan.dx, y = b.cursor.y + plan.dy;
+    if (x < 100 || x > VISOR.width - 100 || y < 100 || y > VISOR.height - 100) {
+      for (const k of [...b.teclas]) await pagina.keyboard.up(k);
+      b.teclas.clear();
+      if (b.fuego) {
+        await pagina.mouse.up();
+        b.fuego = false;
+      }
+      await pagina.keyboard.press("Escape");
+      await pagina.mouse.move(CENTRO.x, CENTRO.y);
+      b.cursor = { ...CENTRO };
+      await pagina.locator(".ceniza3d-boton").first().focus();
+      await pagina.keyboard.press("Enter");
+      b.recentrados = (b.recentrados || 0) + 1;
+    }
+  }
   for (const k of [...b.teclas]) {
     if (!plan.teclas.has(k)) {
       await pagina.keyboard.up(k);
@@ -411,7 +477,7 @@ async function jugar(pagina) {
   for (const k of [...b.teclas]) await pagina.keyboard.up(k);
   b.teclas.clear();
   if (b.fuego) await pagina.mouse.up();
-  return { obs, hitos, pasos, motivo, tele, motivoFin: motivo || (obs.e.terminado ? obs.e.resultado : null) };
+  return { obs, hitos, pasos, motivo, tele, recentrados: b.recentrados || 0, motivoFin: motivo || (obs.e.terminado ? obs.e.resultado : null) };
 }
 
 function describirTelemetria(t) {
@@ -531,14 +597,18 @@ async function comprobarPausa(navegador, rutaPagina, errores) {
   await pagina.close();
 }
 
+// El recorrido completo valida el camino a la victoria con entradas reales, no la dificultad (esa la miden los bots de
+// balance). Desde que asaltos y élites alcanzan al viajero en toda la oleada, este bot cae en S3 en unas 7 de cada 30
+// semillas sin bonos; con los del viajero equipado (vida +40, daño +20) gana en las 30. El Coloso aislado va sin bonos.
 async function comprobarRecorrido(navegador, rutaPagina, errores) {
-  const pagina = await abrirJuego(navegador, rutaPagina, "prueba=1&sector=S1&semilla=7", errores);
+  const pagina = await abrirJuego(navegador, rutaPagina, "prueba=1&sector=S1&semilla=7&bonos=equipado", errores);
   await arrancar(pagina);
   const t0 = Date.now();
   const r = await jugar(pagina);
   const segundosReales = ((Date.now() - t0) / 1000).toFixed(1);
   const fin = r.obs.e;
-  info("Recorrido: " + r.pasos + " pasos, " + segundosReales + " s reales, " + fin.tiempo.toFixed(1) + " s de juego, fin: " + r.motivoFin);
+  info("Recorrido: " + r.pasos + " pasos, " + segundosReales + " s reales, " + fin.tiempo.toFixed(1) + " s de juego, fin: " + r.motivoFin +
+    " (cursor recentrado en pausa " + r.recentrados + " veces)");
   for (const h of r.hitos) {
     info("Sector " + h.de + " completado a los " + h.tiempo.toFixed(1) + " s de juego (vida " + h.vida + ", enemigos derrotados " + h.derrotados + ")");
   }
@@ -589,7 +659,7 @@ async function diagnosticoColoso(navegador, rutaPagina, errores) {
   // Munición con D10: la reserva no se agota, así que solo se informa el cargador de cada arma (ARMAS exportado).
   const armas = await pagina.evaluate(() => globalThis.Ceniza3D.ARMAS);
   info("Munición (D10): cargador rifle " + armas.rifle.cargador + ", escopeta " + armas.escopeta.cargador + ", plasma " + armas.plasma.cargador +
-    "; reserva ilimitada. La arena no tiene botiquines: el viajero no recupera vida durante el Coloso");
+    "; reserva ilimitada. La arena tiene un botiquín que vuelve a salir 60 s después de recogerlo");
   await arrancar(pagina);
   const r = await jugar(pagina);
   const v = r.obs.v;

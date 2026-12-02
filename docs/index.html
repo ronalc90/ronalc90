@@ -43,12 +43,16 @@
   #aventura{position:fixed;inset:0;z-index:30;background:var(--ink);overflow:auto}
   #aventura[hidden]{display:none}
   #reg.en-aventura{position:absolute;z-index:5;left:50%;bottom:28px;transform:translateX(-50%);height:44px;padding:0 18px;font-size:16px}
+  #reg.en-resumen{position:static;height:44px;padding:0 18px;font-size:16px}
+  #reg.en-titulo{left:12px;top:10px;height:44px;padding:0 14px;font-size:14px}
+  /* Bajo 400 px de ancho no cabe al lado de #top (sonido y GitHub, arriba a la derecha): va debajo. */
+  @media (max-width:399.98px){#reg.en-titulo{top:62px}}
 </style>
 </head>
 <body>
 <div id="wrap"><canvas id="c" aria-label="Juego CENIZA"></canvas>
   <div id="ui">
-    <div id="top"><button id="mute">♪ ON</button><a href="https://github.com/ronalc90" target="_blank" rel="noopener">GitHub</a></div>
+    <div id="top"><button id="mute" aria-label="Sonido: activado" title="Sonido: activado">♪ ON</button><a href="https://github.com/ronalc90" target="_blank" rel="noopener">GitHub</a></div>
     <div class="btn" id="bL">◀</div><div class="btn" id="bR">▶</div><div class="btn" id="bJ">▲</div><div class="btn" id="bA">ATK</div><div class="btn" id="bD">DASH</div><div class="btn" id="bC">CORTE</div>
     <a id="reg" href="https://github.com/ronalc90/ronalc90/issues/new" target="_blank" rel="noopener">REGISTRAR EN MI PERFIL</a>
   </div>
@@ -66,8 +70,10 @@ const W = 960, H = 540, GROUND = 440;
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 let scale = 1;
 const dpr = Math.min(window.devicePixelRatio || 1, 2);
+// Margen: 24 px en total en pantallas anchas; bajo 700 px, 16 px a cada lado (DEC-9), para que el lienzo no toque el
+// borde de un móvil en vertical.
 function resize() {
-  const vw = innerWidth, vh = innerHeight, pad = vw < 700 ? 0 : 24;
+  const vw = innerWidth, vh = innerHeight, pad = vw < 700 ? 32 : 24;
   scale = Math.min((vw - pad) / W, (vh - pad) / H);
   cv.style.width = (W * scale) + 'px'; cv.style.height = (H * scale) + 'px';
   cv.width = Math.round(W * scale * dpr); cv.height = Math.round(H * scale * dpr);
@@ -79,6 +85,9 @@ const TOUCH = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 if (TOUCH) document.body.classList.add('touch');
 const QS = new URLSearchParams(location.search);
 const DEMO = QS.has('demo');
+// Modo de prueba (DEC-7, P1-#97): solo si el parámetro prueba vale exactamente "1". Solo entonces existe
+// window.__ceniza (step, give, boss, die…), que nada del juego ni de la CI necesita sin ?prueba=1.
+const PRUEBA = QS.get('prueba') === '1';
 
 const bg = new Image(); // bg.jpg solo lo usa la arena: se pide al empezar la primera partida (startRun)
 const bgTitle = new Image(); bgTitle.src = 'bg-title.jpg';
@@ -123,7 +132,13 @@ buildLayers();
 // ================================================================ audio (synthesised, no files)
 let actx = null, master = null, muted = store.get('ceniza-muted', false);
 const muteBtn = document.getElementById('mute');
-const setMuteLabel = () => (muteBtn.textContent = muted ? '♪ OFF' : '♪ ON');
+// P1-#86: el rótulo visible es corto (♪ ON / ♪ OFF); aria-label y title dicen para qué sirve y en qué estado está.
+const setMuteLabel = () => {
+  muteBtn.textContent = muted ? '♪ OFF' : '♪ ON';
+  const nombre = muted ? 'Sonido: desactivado' : 'Sonido: activado';
+  muteBtn.setAttribute('aria-label', nombre);
+  muteBtn.title = nombre;
+};
 setMuteLabel();
 muteBtn.addEventListener('click', e => { e.stopPropagation(); muted = !muted; store.set('ceniza-muted', muted); if (master) master.gain.value = muted ? 0 : .32; setMuteLabel(); });
 // Un clic en ♪ o en GitHub no pasa el foco a ese control: si lo recibiera, Espacio y Enter activarían el botón en
@@ -291,7 +306,7 @@ const UPG = [
   { id: 'loot', name: 'CONTRABANDO', desc: '+40% de núcleos al final de esta partida', icon: 'core', col: '#d9c3a0', max: 3 },
 ];
 const MB_TYPES = [
-  { type: 'centinela', name: 'CENTINELA DE ÓXIDO', sub: 'Embiste y hace temblar el suelo · golpéalo cuando choque', gen: 'm', hp: 240 },
+  { type: 'centinela', name: 'TITÁN DE ÓXIDO', sub: 'Embiste y hace temblar el suelo · golpéalo cuando choque', gen: 'm', hp: 240 },
   { type: 'enjambre', name: 'MADRE ENJAMBRE', sub: 'Suelta drones y ráfagas · baja a tierra para recargar', gen: 'f', hp: 230 },
   { type: 'forjador', name: 'EL FORJADOR', sub: 'Abre grietas de lava y lanza chatarra ardiente', gen: 'm', hp: 320 },
 ];
@@ -875,7 +890,7 @@ function autopilot() {
 // ================================================================ screens: buttons and skill tree layout
 const titleBtns = () => [
   { id: 'play', x: W / 2 - 250, y: 340, w: 240, h: 46, label: 'JUGAR', key: 'ESPACIO', main: true },
-  { id: 'tree', x: W / 2 + 10, y: 340, w: 240, h: 46, label: 'ÁRBOL Y ARMAS', key: 'T' },
+  { id: 'tree', x: W / 2 + 10, y: 340, w: 240, h: 46, label: 'ÁRBOL DE HABILIDADES', key: 'T' },
 ];
 // reinicio visible en el menú principal (misma doble pulsación que el árbol)
 const titleResetBtn = () => ({ id: 'reset', x: W / 2 - 120, y: 456, w: 240, h: 30 });
@@ -951,7 +966,14 @@ function titleReset() {
   if (time - titleResetArm < 3) {
     prog.cores = 0; prog.total = 0; prog.lv = {}; prog.weapon = 'hoja'; prog.runs = 0; saveProg(); avBorrarGuardado(); titleResetArm = -10;
     treeMsg('Progreso borrado. Todo vuelve a empezar.', '#ff8a6a'); sfx.over();
-  } else { titleResetArm = time; treeMsg('¿Seguro? Pulsa otra vez para borrar núcleos, mejoras, aventura y personaje', '#ff8a6a'); sfx.deny(); }
+  } else {
+    // 10.3 (P1-#44): con una partida de la aventura guardada, el aviso recuerda exportar antes al viajero. No bloquea.
+    titleResetArm = time;
+    treeMsg(avHayGuardado()
+      ? '¿Seguro? Otra vez borra núcleos, mejoras, aventura y personaje. Antes: fogata → EXPORTAR'
+      : '¿Seguro? Pulsa otra vez para borrar núcleos, mejoras, aventura y personaje', '#ff8a6a');
+    sfx.deny();
+  }
 }
 
 // ================================================================ player animation (pose, squash and stretch, scarf physics, idle)
@@ -1956,59 +1978,137 @@ function drawWorld() {
 }
 
 // ================================================================ drawing: HUD and screens
+// HUD de la arena con letra legible (DEC-9, P1-#82/#83/#103): ninguna letra baja de 12 px CSS. Con el lienzo
+// reducido (scale < 0,8) el HUD se dibuja ampliado k = max(1, 12 / (15 · scale)) y sus letras pequeñas suben a 15; con
+// scale < 0,6 (un móvil en vertical) pasa a la versión compacta: PUNTOS, vidas, arma y CORTE en una fila y el núcleo
+// debajo; RÉCORD y la lista de mejoras de la partida pasan a la pausa. hudFuenteMin guarda la letra más pequeña del
+// último HUD dibujado, en px CSS (se lee en prueba con __ceniza.hudFuentePx).
+const HUD_MIN_CSS = 12;
+const hudK = () => Math.max(1, HUD_MIN_CSS / (15 * scale));
+const hudCompacto = () => scale < .6;
+let hudFuenteMin = Infinity;
+function hudFuente(k) {
+  return (peso, px, familia) => {
+    const p = k > 1 ? Math.max(px, 15) : px;
+    hudFuenteMin = Math.min(hudFuenteMin, p * k * scale);
+    return `${peso} ${p}px '${familia}'`;
+  };
+}
 function drawHUD() {
+  const k = hudK();
+  hudFuenteMin = Infinity;
+  if (hudCompacto()) { drawHUDCompacto(k); return; }
+  const fnt = hudFuente(k);
   const p = S.p, b = S.boss, wp = WEAPONS[S.weapon];
-  ctx.textAlign = 'left'; ctx.fillStyle = '#d9c3a0'; ctx.font = "700 15px 'JetBrains Mono'"; ctx.fillText('PUNTOS', 22, 30);
-  ctx.fillStyle = '#f3e9d8'; ctx.font = "800 28px 'Cinzel'"; ctx.fillText(String(Math.floor(S.score)).padStart(5, '0'), 22, 60);
-  ctx.fillStyle = '#b9b2a6'; ctx.font = "700 15px 'JetBrains Mono'"; ctx.fillText(`RÉCORD ${best}`, 22, 80);
+  ctx.save(); ctx.scale(k, k);
+  ctx.textAlign = 'left'; ctx.fillStyle = '#d9c3a0'; ctx.font = fnt(700, 15, 'JetBrains Mono'); ctx.fillText('PUNTOS', 22, 30);
+  ctx.fillStyle = '#f3e9d8'; ctx.font = fnt(800, 28, 'Cinzel'); ctx.fillText(String(Math.floor(S.score)).padStart(5, '0'), 22, 60);
+  ctx.fillStyle = '#b9b2a6'; ctx.font = fnt(700, 15, 'JetBrains Mono'); ctx.fillText(`RÉCORD ${best}`, 22, 80);
   for (let i = 0; i < P.maxLives; i++) {
     ctx.save(); ctx.translate(30 + i * 22, 100); ctx.rotate(Math.PI / 4);
     ctx.fillStyle = i < S.lives ? '#e2372a' : 'rgba(226,55,42,.2)'; ctx.fillRect(-6, -6, 12, 12); ctx.restore();
   }
   if (p.shield) { ctx.strokeStyle = '#f3e9d8'; ctx.lineWidth = 1.5; ctx.strokeRect(22 + P.maxLives * 22, 93, 14, 14); }
-  ctx.fillStyle = '#b9b2a6'; ctx.font = "700 15px 'JetBrains Mono'"; ctx.fillText('DASH', 22, 128);
+  ctx.fillStyle = '#b9b2a6'; ctx.font = fnt(700, 15, 'JetBrains Mono'); ctx.fillText('DASH', 22, 128);
   for (let i = 0; i < P.charges; i++) {
     const full = i < p.charges, partial = i === p.charges ? p.chargeT / P.chargeT : 0;
     bar(60 + i * 26, 120, 20, 8, full ? 1 : partial, full ? '#9ad8ff' : 'rgba(154,216,255,.45)');
   }
   const ready = S.meter >= 1 && b.stun <= 0;
-  ctx.fillStyle = ready ? '#ffcf8a' : '#b9b2a6'; ctx.font = "700 15px 'JetBrains Mono'"; ctx.fillText(TOUCH ? 'CORTE' : 'CORTE [E]', 22, 148);
+  ctx.fillStyle = ready ? '#ffcf8a' : '#b9b2a6'; ctx.font = fnt(700, 15, 'JetBrains Mono'); ctx.fillText(TOUCH ? 'CORTE' : 'CORTE [E]', 22, 148);
   if (ready) { ctx.shadowColor = '#ff8a3c'; ctx.shadowBlur = 12 + Math.sin(time * 8) * 6; }
   bar(22, 154, 120, 6, S.meter, ready ? '#ffcf8a' : '#e06b2d'); ctx.shadowBlur = 0;
   icon(wp.icon, 29, 175, 6, wp.col);
-  ctx.fillStyle = wp.col; ctx.font = "700 15px 'JetBrains Mono'"; ctx.fillText(TOUCH ? wp.name : `${wp.name} [J]`, 40, 179);
+  ctx.fillStyle = wp.col; ctx.font = fnt(700, 15, 'JetBrains Mono'); ctx.fillText(TOUCH ? wp.name : `${wp.name} [J]`, 40, 179);
   bar(22, 186, 120, 3, 1 - p.atkCd / .9, p.atkCd <= 0 ? wp.col : hexA(wp.col, .4));
   let y = 214;
-  if (S.combo > 1) { ctx.fillStyle = '#ffcf8a'; ctx.font = "800 18px 'Cinzel'"; ctx.fillText(`COMBO x${S.combo}`, 22, y); bar(22, y + 6, 110, 3, S.comboT / 2.6, '#ffcf8a', 'rgba(255,207,138,.3)'); y += 26; }
-  const buffs = [];
-  if (p.magnet > 0) buffs.push(`IMÁN ${Math.ceil(p.magnet)} s`);
-  if (S.clockT > 0) buffs.push(`TIEMPO LENTO ${Math.ceil(S.clockT)} s`);
-  if (buffs.length) { ctx.fillStyle = '#9ad8ff'; ctx.font = "700 15px 'JetBrains Mono'"; ctx.fillText(buffs.join(' · '), 22, y); y += 16; }
+  if (S.combo > 1) { ctx.fillStyle = '#ffcf8a'; ctx.font = fnt(800, 18, 'Cinzel'); ctx.fillText(`COMBO x${S.combo}`, 22, y); bar(22, y + 6, 110, 3, S.comboT / 2.6, '#ffcf8a', 'rgba(255,207,138,.3)'); y += 26; }
+  const buffs = textosBuffs();
+  if (buffs.length) { ctx.fillStyle = '#9ad8ff'; ctx.font = fnt(700, 15, 'JetBrains Mono'); ctx.fillText(buffs.join(' · '), 22, y); y += 16; }
   const ups = Object.entries(S.buffs);
   if (ups.length) {
-    ctx.font = "700 15px 'JetBrains Mono'";
+    ctx.font = fnt(700, 15, 'JetBrains Mono');
     for (const [id, n] of ups) { const u = UPG.find(x => x.id === id); icon(u.icon, 27, y - 3, 4, u.col); ctx.fillStyle = 'rgba(217,195,160,.85)'; ctx.fillText(`${u.name}${n > 1 ? ' x' + n : ''}`, 36, y); y += 16; }
   }
+  ctx.restore();
 
-  // colossus core bar
+  // colossus core bar (ampliada desde el centro de arriba)
+  ctx.save(); ctx.translate(W / 2, 0); ctx.scale(k, k); ctx.translate(-W / 2, 0);
   ctx.textAlign = 'center';
   const bx = W / 2 - 140, by = 40;
-  ctx.fillStyle = b.stun > 0 ? '#ffcf8a' : '#e2372a'; ctx.font = "700 15px 'JetBrains Mono'";
+  ctx.fillStyle = b.stun > 0 ? '#ffcf8a' : '#e2372a'; ctx.font = fnt(700, 15, 'JetBrains Mono');
   ctx.fillText(b.stun > 0 ? `NÚCLEO ATURDIDO · ${Math.ceil(b.stun)} s` : `NÚCLEO DEL COLOSO · ${ROMAN[Math.min(b.lvl - 1, 9)]}`, W / 2, 30);
   ctx.fillStyle = 'rgba(20,12,9,.7)'; ctx.fillRect(bx - 2, by - 2, 284, 12);
   bar(bx, by, 280, 8, b.stun > 0 ? b.stun / 6.5 : b.hp / b.max, b.flash > 0 ? '#fff4e0' : b.stun > 0 ? '#ffcf8a' : '#e2372a', 'rgba(226,55,42,.18)');
-  ctx.fillStyle = 'rgba(185,178,166,.8)'; ctx.font = "700 15px 'JetBrains Mono'";
+  ctx.fillStyle = 'rgba(185,178,166,.8)'; ctx.font = fnt(700, 15, 'JetBrains Mono');
   ctx.fillText(`FURIA ${S.phase}  ·  ${Math.floor(S.t)} s`, W / 2, 66);
-  // mid-boss bar
+  drawJefeIntermedio(fnt, 92);
+  ctx.restore();
+}
+// Barra del jefe intermedio, o el aviso de que llega, centrada en y (coordenadas del HUD ya ampliado).
+function drawJefeIntermedio(fnt, y) {
   if (S.mb) {
     const m = S.mb;
-    ctx.fillStyle = '#ff8a6a'; ctx.font = "800 14px 'Cinzel'"; ctx.fillText(m.name + (m.hp < m.max * .5 ? ' · ENFURECIDO' : ''), W / 2, 92);
-    ctx.fillStyle = 'rgba(20,12,9,.75)'; ctx.fillRect(W / 2 - 182, 98, 364, 13);
-    bar(W / 2 - 180, 100, 360, 9, m.hp / m.max, m.hitT > 0 ? '#fff4e0' : '#ff6a3a', 'rgba(255,106,58,.18)');
+    ctx.fillStyle = '#ff8a6a'; ctx.font = fnt(800, 14, 'Cinzel'); ctx.fillText(m.name + (m.hp < m.max * .5 ? ' · ENFURECIDO' : ''), W / 2, y);
+    ctx.fillStyle = 'rgba(20,12,9,.75)'; ctx.fillRect(W / 2 - 182, y + 6, 364, 13);
+    bar(W / 2 - 180, y + 8, 360, 9, m.hp / m.max, m.hitT > 0 ? '#fff4e0' : '#ff6a3a', 'rgba(255,106,58,.18)');
   } else if (!S.chest && S.next.boss > 0 && S.next.boss < 5 && S.boss.stun <= 0) {
-    ctx.fillStyle = `rgba(255,138,106,${.5 + .5 * Math.abs(Math.sin(time * 5))})`; ctx.font = "700 12px 'JetBrains Mono'";
-    ctx.fillText('ALGO GRANDE SE ACERCA…', W / 2, 92);
+    ctx.fillStyle = `rgba(255,138,106,${.5 + .5 * Math.abs(Math.sin(time * 5))})`; ctx.font = fnt(700, 12, 'JetBrains Mono');
+    ctx.fillText('ALGO GRANDE SE ACERCA…', W / 2, y);
   }
+}
+const textosBuffs = () => {
+  const buffs = [];
+  if (S.p.magnet > 0) buffs.push(`IMÁN ${Math.ceil(S.p.magnet)} s`);
+  if (S.clockT > 0) buffs.push(`TIEMPO LENTO ${Math.ceil(S.clockT)} s`);
+  return buffs;
+};
+// HUD compacto (scale < 0,6): todo en coordenadas ampliadas por k, con un ancho lógico de W / k.
+function drawHUDCompacto(k) {
+  const fnt = hudFuente(k);
+  const p = S.p, b = S.boss, wp = WEAPONS[S.weapon], ancho = W / k;
+  ctx.save(); ctx.scale(k, k);
+  // Fila 1: PUNTOS, vidas y arma a la izquierda; CORTE a la derecha.
+  ctx.textAlign = 'left'; ctx.fillStyle = '#d9c3a0'; ctx.font = fnt(700, 15, 'JetBrains Mono');
+  ctx.fillText('PUNTOS', 10, 20);
+  let x = 10 + ctx.measureText('PUNTOS ').width;
+  ctx.fillStyle = '#f3e9d8'; ctx.font = fnt(800, 15, 'Cinzel'); const pts = String(Math.floor(S.score)).padStart(5, '0');
+  ctx.fillText(pts, x, 20); x += ctx.measureText(pts).width + 14;
+  for (let i = 0; i < P.maxLives; i++) {
+    ctx.save(); ctx.translate(x + 5 + i * 15, 15); ctx.rotate(Math.PI / 4);
+    ctx.fillStyle = i < S.lives ? '#e2372a' : 'rgba(226,55,42,.2)'; ctx.fillRect(-4.5, -4.5, 9, 9); ctx.restore();
+  }
+  x += P.maxLives * 15 + 10;
+  if (p.shield) { ctx.strokeStyle = '#f3e9d8'; ctx.lineWidth = 1.2; ctx.strokeRect(x - 6, 9, 11, 11); x += 10; }
+  icon(wp.icon, x + 5, 15, 5, wp.col);
+  ctx.fillStyle = wp.col; ctx.font = fnt(700, 15, 'JetBrains Mono'); ctx.fillText(wp.name, x + 13, 20);
+  bar(x + 13, 24, ctx.measureText(wp.name).width, 2, 1 - p.atkCd / .9, p.atkCd <= 0 ? wp.col : hexA(wp.col, .4));
+  const ready = S.meter >= 1 && b.stun <= 0;
+  ctx.textAlign = 'right'; ctx.fillStyle = ready ? '#ffcf8a' : '#b9b2a6'; ctx.font = fnt(700, 15, 'JetBrains Mono');
+  ctx.fillText('CORTE', ancho - 56, 20);
+  if (ready) { ctx.shadowColor = '#ff8a3c'; ctx.shadowBlur = 8; }
+  bar(ancho - 50, 13, 40, 6, S.meter, ready ? '#ffcf8a' : '#e06b2d'); ctx.shadowBlur = 0;
+  // Fila 2: DASH (cargas) a la izquierda; combo a la derecha.
+  ctx.textAlign = 'left'; ctx.fillStyle = '#b9b2a6'; ctx.font = fnt(700, 15, 'JetBrains Mono'); ctx.fillText('DASH', 10, 42);
+  for (let i = 0; i < P.charges; i++) {
+    const full = i < p.charges, partial = i === p.charges ? p.chargeT / P.chargeT : 0;
+    bar(52 + i * 14, 35, 10, 6, full ? 1 : partial, full ? '#9ad8ff' : 'rgba(154,216,255,.45)');
+  }
+  ctx.textAlign = 'right';
+  if (S.combo > 1) { ctx.fillStyle = '#ffcf8a'; ctx.font = fnt(800, 15, 'Cinzel'); ctx.fillText(`COMBO x${S.combo}`, ancho - 10, 42); }
+  const buffs = textosBuffs();
+  if (buffs.length) { ctx.fillStyle = '#9ad8ff'; ctx.font = fnt(700, 15, 'JetBrains Mono'); ctx.fillText(buffs.join(' · '), ancho - 10, 62); }
+  ctx.restore();
+  // Núcleo del Coloso y jefe intermedio, centrados debajo.
+  ctx.save(); ctx.translate(W / 2, 0); ctx.scale(k, k); ctx.translate(-W / 2, 0);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = b.stun > 0 ? '#ffcf8a' : '#e2372a'; ctx.font = fnt(700, 15, 'JetBrains Mono');
+  ctx.fillText(b.stun > 0 ? `ATURDIDO ${Math.ceil(b.stun)} s · FURIA ${S.phase}` : `NÚCLEO ${ROMAN[Math.min(b.lvl - 1, 9)]} · FURIA ${S.phase} · ${Math.floor(S.t)} s`, W / 2, 84);
+  const bw = Math.min(280, ancho - 40), bx = W / 2 - bw / 2;
+  ctx.fillStyle = 'rgba(20,12,9,.7)'; ctx.fillRect(bx - 2, 88, bw + 4, 10);
+  bar(bx, 89, bw, 7, b.stun > 0 ? b.stun / 6.5 : b.hp / b.max, b.flash > 0 ? '#fff4e0' : b.stun > 0 ? '#ffcf8a' : '#e2372a', 'rgba(226,55,42,.18)');
+  drawJefeIntermedio(fnt, 118);
+  ctx.restore();
 }
 function drawBanner() {
   const bn = banners[0]; if (!bn) return;
@@ -2084,8 +2184,22 @@ function drawOver() {
 }
 function drawPause() {
   ctx.fillStyle = 'rgba(8,5,4,.6)'; ctx.fillRect(0, 0, W, H);
-  centerText('PAUSA', 250, "800 48px 'Cinzel'", '#f3e9d8', '#ff3b1f');
-  centerText(TOUCH ? 'toca para continuar' : 'P para continuar', 290, "400 14px 'JetBrains Mono'", '#b9b2a6');
+  if (!hudCompacto()) {
+    centerText('PAUSA', 250, "800 48px 'Cinzel'", '#f3e9d8', '#ff3b1f');
+    centerText(TOUCH ? 'toca para continuar' : 'P para continuar', 290, "400 14px 'JetBrains Mono'", '#b9b2a6');
+    return;
+  }
+  // Pausa con el HUD compacto: también con letra de 12 px CSS, y con lo que el HUD compacto no muestra (RÉCORD y
+  // mejoras de la partida).
+  const k = hudK(), fnt = hudFuente(k);
+  const ups = Object.entries(S.buffs);
+  ctx.save(); ctx.translate(W / 2, H / 2); ctx.scale(k, k); ctx.textAlign = 'center';
+  let y = -18 - ups.length * 9;
+  ctx.fillStyle = '#f3e9d8'; ctx.font = fnt(800, 30, 'Cinzel'); ctx.fillText('PAUSA', 0, y);
+  y += 22; ctx.fillStyle = '#b9b2a6'; ctx.font = fnt(400, 15, 'JetBrains Mono'); ctx.fillText(TOUCH ? 'toca para continuar' : 'P para continuar', 0, y);
+  y += 20; ctx.fillStyle = '#d9c3a0'; ctx.font = fnt(700, 15, 'JetBrains Mono'); ctx.fillText(`RÉCORD ${best}`, 0, y);
+  for (const [id, n] of ups) { const u = UPG.find(x => x.id === id); y += 18; ctx.fillStyle = 'rgba(217,195,160,.85)'; ctx.fillText(`${u.name}${n > 1 ? ' x' + n : ''}`, 0, y); }
+  ctx.restore();
 }
 function choiceRects() { return [0, 1, 2].map(i => ({ x: 80 + i * 275, y: 190, w: 250, h: 180 })); }
 function drawChoice() {
@@ -2204,6 +2318,7 @@ const REG_BOX = { x: W / 2 - 130, y: 478, w: 260, h: 38 }; // en coordenadas del
 const regLink = document.getElementById('reg');
 let regShown = false;
 let regEnAventura = false; // el enlace de registro se muestra dentro de la aventura (victoria)
+let regTitulo = null;      // registro de una victoria de la aventura, visible en el título hasta que se juega otra cosa
 function regUrl() {
   const stats = { arma: S.weapon, jefes: S.stats.bosses, nivel: S.boss.lvl, victoria: false, puntos: S.final, segundos: Math.floor(S.t) };
   // La arena no tiene victoria (docs/ceniza-diseno.md, 12): solo el Coloso final registra victoria, desde la aventura.
@@ -2212,7 +2327,7 @@ function regUrl() {
   return 'https://github.com/ronalc90/ronalc90/issues/new?title=' + encodeURIComponent(title) + '&body=' + encodeURIComponent(body);
 }
 function placeReg() {
-  if (regEnAventura) return; // dentro de la aventura, el enlace lo coloca la hoja de estilos (.en-aventura)
+  if (regEnAventura || regTitulo) return; // en la aventura y en el título lo coloca la hoja de estilos (.en-aventura, .en-resumen, .en-titulo)
   // altura minima tactil (44 px) hacia abajo: el borde superior no sube, asi no tapa los botones del canvas
   const r = cv.getBoundingClientRect(), k = r.width / W;
   const w = Math.max(REG_BOX.w * k, 240), h = Math.max(REG_BOX.h * k, 44);
@@ -2220,29 +2335,48 @@ function placeReg() {
     width: w + 'px', height: h + 'px', fontSize: Math.max(13, 16 * k) + 'px' });
 }
 function syncReg() {
-  const want = !DEMO && mode === 'over' && time - overAt > .9; // mismo retardo que los botones del canvas
+  if (regTitulo && mode !== 'title') { regTitulo = null; regLink.classList.remove('en-titulo'); }
+  // En la arena, al caer (mismo retardo que los botones del canvas); en el título, tras ganar la aventura.
+  const want = !DEMO && (mode === 'over' ? time - overAt > .9 : !!regTitulo);
   if (want === regShown) return;
   regShown = want;
-  if (want) { regLink.href = regUrl(); placeReg(); }
+  if (want) {
+    regLink.href = regTitulo || regUrl();
+    if (regTitulo) { regLink.removeAttribute('style'); regLink.classList.add('en-titulo'); } else placeReg();
+  }
   regLink.classList.toggle('show', want);
 }
 
 // ================================================================ aventura (FASE 1 en 2D y FASE 3D en 3D)
 // Módulos de docs/ceniza/ (scripts clásicos; los 2D se piden al abrir la aventura, ver cargarAventura2D). La aventura se monta en #aventura,
 // una capa a pantalla completa que tapa la arena: mientras está abierta, la arena no lee teclas ni clics.
-// La partida se guarda en localStorage (ceniza.aventura.v1, con try/catch) al descansar en una fogata y al ganar.
+// La partida se guarda en localStorage (ceniza.aventura.v1, con try/catch) al encender una fogata, tras cada cambio de
+// progreso, al vencer a un jefe, al entrar en la fase 3D, en cada sector 3D y al ganar.
 const AV_CLAVE = 'ceniza.aventura.v1';
+// Copia de un guardado no válido (P1-#42): se guarda antes de que el siguiente guardado lo sobrescriba.
+const AV_RESPALDO = AV_CLAVE + '.respaldo';
+// Marca de registro pendiente: la victoria se guarda nada más caer el Coloso, 4,5 s antes del cuadro final, del resumen
+// y del registro (avAlGanar). Si la página se recarga en ese hueco, al volver a abrir la aventura se reabre esa partida
+// ganada para ofrecer el resumen y el registro (aventura-ui.js, iniciar) en vez de empezar otra.
+const AV_REGISTRO = AV_CLAVE + '.registroPendiente';
 const AV_3D = ['ceniza/vendor/three.min.js', 'ceniza/shooter3d.js']; // rutas relativas a docs/index.html
 const avPantalla = document.getElementById('aventura');
 let avAbierta = false, avControl = null, av3dCarga = null, av3dUltimo = null, avRegTimer = 0;
+let avUrlVictoria = null; // registro de la victoria de la aventura abierta (se conserva al volver al título)
 
 function avLeer() {
   try {
     const texto = localStorage.getItem(AV_CLAVE);
     if (texto === null) return null;
     const r = globalThis.CenizaAventuraNucleo.deserializar(texto);
-    // Un guardado no válido no se usa. No hay aviso en pantalla (docs/ceniza-diseno.md, 9.2): el motivo queda en consola.
-    if (!r.ok) console.warn('Aventura: guardado no válido, se empieza una partida nueva. ' + r.error);
+    // Un guardado no válido no se usa. No hay aviso en pantalla (docs/ceniza-diseno.md, 9.2): el motivo queda en consola
+    // y el texto se copia a ceniza.aventura.v1.respaldo (si no estaba ya), porque el siguiente guardado lo sobrescribe.
+    if (!r.ok) {
+      console.warn('Aventura: guardado no válido, se empieza una partida nueva (copia en ' + AV_RESPALDO + '). ' + r.error);
+      if (!DEMO) {
+        try { if (localStorage.getItem(AV_RESPALDO) !== texto) localStorage.setItem(AV_RESPALDO, texto); } catch {}
+      }
+    }
     return r.ok ? r.partida : null;
   } catch (e) {
     console.warn('Aventura: no se pudo leer el guardado.', e);
@@ -2253,16 +2387,30 @@ function avGuardar(partida) {
   if (DEMO) return; // ?demo no persiste nada (igual que saveProg)
   try { localStorage.setItem(AV_CLAVE, globalThis.CenizaAventuraNucleo.serializar(partida)); } catch {}
 }
+function avRegistroPendiente() {
+  try { return localStorage.getItem(AV_REGISTRO) === '1'; } catch { return false; }
+}
+function avMarcarRegistro(pendiente) {
+  if (DEMO) return;
+  try { if (pendiente) localStorage.setItem(AV_REGISTRO, '1'); else localStorage.removeItem(AV_REGISTRO); } catch {}
+}
+// Hay una partida de la aventura guardada (para el aviso de exportar de REINICIAR PROGRESO, 10.3).
+function avHayGuardado() {
+  try { return localStorage.getItem(AV_CLAVE) !== null; } catch { return false; }
+}
 // Lo llama REINICIAR PROGRESO del menú principal: borra la partida y la personalización (docs/ceniza-diseno.md, 10.3).
 function avBorrarGuardado() {
   if (DEMO) return; // ?demo no borra la partida real
   try { localStorage.removeItem(AV_CLAVE); } catch {}
+  try { localStorage.removeItem(AV_RESPALDO); } catch {}
+  try { localStorage.removeItem(AV_REGISTRO); } catch {}
 }
 
-// Partida al abrir: la guardada en la última fogata. Una partida ganada no se reanuda: se empieza otra con el mismo personaje.
+// Partida al abrir: la guardada en la última fogata. Una partida ganada no se reanuda: se empieza otra con el mismo personaje,
+// salvo si su registro quedó pendiente (recarga durante la caída del Coloso): entonces se reabre para el resumen y el registro.
 function avPartidaInicial() {
   const guardada = avLeer();
-  if (guardada && guardada.faseActual !== 'victoria') return guardada;
+  if (guardada && (guardada.faseActual !== 'victoria' || avRegistroPendiente())) return guardada;
   const semilla = Math.floor(Math.random() * 4294967296);
   return globalThis.CenizaAventuraNucleo.crearPartida({ personaje: guardada ? guardada.personaje : undefined, semilla });
 }
@@ -2336,27 +2484,32 @@ function avUrlRegistro(stats) {
   const body = 'ceniza-stats: ' + JSON.stringify(stats);
   return 'https://github.com/ronalc90/ronalc90/issues/new?title=' + encodeURIComponent(title) + '&body=' + encodeURIComponent(body);
 }
-// El enlace existente pasa a la capa de la aventura mientras dura la victoria.
+// El enlace existente pasa a la capa de la aventura mientras dura la victoria: dentro del resumen (su hueco
+// .av-resumen-registro, G5-07), o abajo en la capa si el resumen no está.
 function avMostrarRegistro(url) {
   regLink.href = url;
   regLink.removeAttribute('style');
   regEnAventura = true;
-  avPantalla.appendChild(regLink);
-  regLink.classList.add('show', 'en-aventura');
+  const hueco = avPantalla.querySelector('.av-resumen-registro');
+  (hueco || avPantalla).appendChild(regLink);
+  regLink.classList.remove('en-titulo');
+  regLink.classList.add('show', hueco ? 'en-resumen' : 'en-aventura');
 }
 function avOcultarRegistro() {
   if (!regEnAventura) return;
   regEnAventura = false;
   regShown = false;
-  regLink.classList.remove('show', 'en-aventura');
+  regLink.classList.remove('show', 'en-aventura', 'en-resumen');
   regLink.removeAttribute('style');
   document.getElementById('ui').appendChild(regLink);
 }
 
-// Victoria (Coloso final): guarda la partida y muestra el registro. Los segundos suman la fase 2D y la 3D.
+// Victoria (Coloso final): guarda la partida y muestra el registro. Los segundos son el tiempo jugado de la partida
+// (partida.tiempoJugado, FL-14): toda la 2D, también la de sesiones anteriores, y todos los intentos 3D.
 // Como en la arena, el enlace aparece a los 0,9 s para no pulsarlo por error al terminar.
 function avAlGanar(partida) {
   avGuardar(partida);
+  avMarcarRegistro(false); // el resumen y el registro ya se ofrecen: la próxima vez se empieza otra partida
   const st = avControl ? avControl.estado() : null;
   const r3 = av3dUltimo;
   const url = avUrlRegistro({
@@ -2365,8 +2518,9 @@ function avAlGanar(partida) {
     nivel: partida.nivel, // nivel del viajero: el Coloso no tiene nivel en el contrato
     victoria: true,
     puntos: partida.xp,
-    segundos: Math.floor((st ? st.tiempo : 0) + (r3 ? Number(r3.tiempo) || 0 : 0)),
+    segundos: Math.max(0, Math.floor(Number(partida.tiempoJugado) || 0)),
   });
+  avUrlVictoria = url;
   clearTimeout(avRegTimer);
   avRegTimer = setTimeout(() => avMostrarRegistro(url), 900);
 }
@@ -2397,6 +2551,8 @@ function abrirAventura() {
   }
   avAbierta = true;
   av3dUltimo = null;
+  // Jugar otra vez la aventura cuenta como «otra cosa»: el registro de la victoria anterior deja el título.
+  if (regTitulo) { regTitulo = null; regShown = false; regLink.classList.remove('show', 'en-titulo'); }
   keys.clear(); pressed.clear(); codes.clear();
   avPantalla.hidden = false;
   avPrecargarSiCorresponde(partida.faseActual, partida.sala);
@@ -2404,7 +2560,12 @@ function abrirAventura() {
     avControl = globalThis.CenizaAventuraUI.montar({
       contenedor: avPantalla,
       partida,
-      onGuardar: (p) => { avGuardar(p); avPrecargarSiCorresponde(p.faseActual, avSalaActual(p)); },
+      onGuardar: (p) => {
+        avGuardar(p);
+        // Guardado de la victoria (antes de la espera de 4,5 s): el registro queda pendiente hasta avAlGanar.
+        if (p.faseActual === 'victoria' && !avUrlVictoria) avMarcarRegistro(true);
+        avPrecargarSiCorresponde(p.faseActual, avSalaActual(p));
+      },
       // Al cruzar una puerta: si la sala nueva es de la zona 4, la fase 3D empieza a descargarse.
       onSala: (salaId) => { avPrecargarSiCorresponde(null, salaId); },
       onFase3D: () => { cargarFase3D(); },
@@ -2418,7 +2579,9 @@ function abrirAventura() {
   }
 }
 
-// Cierra la aventura (Salir del menú de pausa). La partida queda en la última fogata guardada.
+// Cierra la aventura (Salir del menú de pausa, o Volver al título del resumen). La partida queda en la última fogata
+// guardada. Tras una victoria, el enlace de registro no se oculta (DEC-6, docs 12): sigue en el título, arriba a la
+// izquierda, hasta que se juega otra cosa (ver syncReg).
 function cerrarAventura() {
   const ctl = avControl;
   avControl = null;
@@ -2426,6 +2589,8 @@ function cerrarAventura() {
   if (ctl) { try { ctl.destruir(); } catch {} }
   avPantalla.hidden = true;
   avOcultarRegistro();
+  if (avUrlVictoria && !DEMO) regTitulo = avUrlVictoria;
+  avUrlVictoria = null;
   avAbierta = false;
   keys.clear(); pressed.clear(); codes.clear();
 }
@@ -2448,10 +2613,28 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 if (DEMO) startRun();
-addEventListener('blur', () => { if (mode === 'play' && !DEMO) mode = 'pause'; });
+// Al perder el foco (o al ocultarse la pestaña) no llegan los keyup de lo que estaba pulsado: se sueltan todas las
+// teclas, el ataque del ratón y los botones táctiles (CTL-05), y se pausa. Al reanudar, el viajero no sigue andando.
+function soltarEntrada() {
+  keys.clear(); pressed.clear(); codes.clear(); mouseAtk = false;
+  for (const b of document.querySelectorAll('.btn.on')) b.classList.remove('on');
+}
+addEventListener('blur', () => { soltarEntrada(); if (mode === 'play' && !DEMO) mode = 'pause'; });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'hidden') return;
+  soltarEntrada();
+  if (mode === 'play' && !DEMO) mode = 'pause';
+});
 requestAnimationFrame(frame);
-window.__ceniza = {
+// Gancho de pruebas de la arena: solo con ?prueba=1 (sin él, window.__ceniza no existe y no hay trucos en consola).
+if (PRUEBA) window.__ceniza = {
   get mode() { return mode; }, get S() { return S; }, get P() { return P; }, prog,
+  // Letra más pequeña del último HUD de la arena dibujado, en px CSS (DEC-9: ≥ 12). Solo lectura.
+  get hudFuentePx() { return hudFuenteMin; },
+  // Zonas de pulsación de los botones del título, en px CSS (alto mínimo de 44). Solo lectura.
+  zonasTitulo() {
+    return titleBtns().concat([titleResetBtn(), titleAventuraBtn()]).map(b => ({ id: b.id, alto: zonaTactil(b).h * scale }));
+  },
   step(n) { manual = true; for (let i = 0; i < n; i++) update(1 / 60); render(); },
   go(m) { if (m === 'play') startRun(); else mode = m; },
   give(n) { prog.cores += n; saveProg(); },

@@ -1,5 +1,6 @@
 // Prueba de navegador de la persistencia de la aventura de docs/index.html: avGuardar, avLeer, avBorrarGuardado y
-// avPartidaInicial, con la clave de localStorage ceniza.aventura.v1. No entra en node --test: necesita Chromium.
+// avPartidaInicial, con la clave de localStorage ceniza.aventura.v1 y su copia ceniza.aventura.v1.respaldo (guardado
+// no válido, P1-#42). No entra en node --test: necesita Chromium.
 // Ejecutar desde la raíz del repo: node scripts/ceniza-e2e/aventura-guardado.browser.mjs
 // Sirve docs/ en local (127.0.0.1, puerto libre), carga los módulos 2D de la aventura y ejecuta en la página el bloque
 // de guardado de docs/index.html (leído de ese archivo, no copiado). Un contexto nuevo de Playwright empieza con
@@ -17,7 +18,7 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const DOCS = path.join(RAIZ, "docs");
-const ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"];
+const ARGS = ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"];
 // Módulos 2D de la aventura, en el orden de AV_2D de docs/index.html.
 const AV_2D = ["ceniza/datos.js", "ceniza/mundo.js", "ceniza/personaje-ui.js", "ceniza/aventura-nucleo.js", "ceniza/aventura-ui.js"];
 const TIPOS = {
@@ -67,6 +68,205 @@ async function lanzarNavegador(chromium) {
     }
   }
   throw new Error("No se pudo abrir Chromium (" + errores.join(" | ") + ")");
+}
+
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function recorridoFinal3D(navegador, origen) {
+  const contexto = await navegador.newContext({ viewport: { width: 1280, height: 720 } });
+  const p = await contexto.newPage();
+  const errores = [];
+  p.on("pageerror", (e) => errores.push(e.message));
+  await p.route((url) => url.origin !== origen, (ruta) => ruta.abort());
+  await p.goto(origen + "/index.html?prueba=1");
+  await p.evaluate(() => {
+    globalThis.__f3d = { op: null, sector: "S1", fin: false, destruidos: 0, arranques: 0 };
+    globalThis.Ceniza3D = {
+      start(op) {
+        const f = globalThis.__f3d;
+        f.op = op; f.sector = op.sectorInicial; f.fin = false; f.arranques += 1;
+        return {
+          estado: () => ({ sector: f.sector, fase: null, terminado: f.fin }),
+          pausar() {}, reanudar() {}, destruir() { f.destruidos += 1; },
+        };
+      },
+    };
+  });
+  const modo = () => p.evaluate(() => globalThis.CENIZA_TEST.estado().modo);
+  const pasarHasta = async (fin) => {
+    for (let i = 0; i < 80; i++) {
+      const m = await modo();
+      if (fin(m)) return m;
+      if (m === "historia") await p.keyboard.press("KeyE");
+      else if (m === "ayuda") await p.keyboard.press("Escape");
+      await esperar(40);
+    }
+    return modo();
+  };
+  await p.keyboard.press("KeyV");
+  await p.waitForFunction(() => !!globalThis.CENIZA_TEST, null, { timeout: 20000 });
+  await pasarHasta((m) => m === "juego");
+  await p.evaluate(() => {
+    const T = globalThis.CenizaMundo.TIPOS_ENEMIGO;
+    globalThis.CENIZA_TEST.vencerJefe(Object.keys(T).find((id) => T[id].jefeX === true));
+  });
+  await pasarHasta((m) => m === "tres_d");
+  await p.waitForFunction(() => globalThis.__f3d.arranques === 1, null, { timeout: 5000 }).catch(() => {});
+  // Caída: durante la espera la fase 3D sigue montada; a los 4,5 s se vuelve a la fogata.
+  await p.evaluate(() => { globalThis.__f3d.fin = true; globalThis.__f3d.op.onCaida({ resultado: "caida", tiempo: 10 }); });
+  await esperar(2500);
+  const durante = await p.evaluate(() => ({ modo: globalThis.CENIZA_TEST.estado().modo, destruidos: globalThis.__f3d.destruidos,
+    visible: getComputedStyle(document.querySelector(".av-3d")).display !== "none" }));
+  registrar(durante.modo === "tres_d" && durante.destruidos === 0 && durante.visible,
+    "D17: 2,5 s después de caer en 3D la fase 3D sigue a la vista (modo " + durante.modo + ")");
+  await esperar(2600);
+  const tras = await pasarHasta((m) => m === "juego");
+  const aviso = await p.evaluate(() => globalThis.CENIZA_TEST.estado().aviso);
+  registrar(tras === "juego" && (await p.evaluate(() => globalThis.__f3d.destruidos)) === 1,
+    "D17: a los 4,5 s se cierra la fase 3D y se vuelve a la fogata (modo " + tras + ")");
+  await p.keyboard.press("Escape");
+  const boton3d = p.getByRole("button", { name: "Volver a la fase 3D desde la pausa" });
+  registrar(await boton3d.isVisible(), "la pausa 2D ofrece «Volver a la fase 3D» (aviso: " + aviso + ")");
+  await boton3d.click();
+  await pasarHasta((m) => m === "tres_d");
+  registrar((await p.evaluate(() => globalThis.__f3d.arranques)) === 2, "«Volver a la fase 3D» de la pausa arranca la fase 3D");
+  // Victoria: se guarda ya; a los 4,5 s el cuadro final; después, el resumen con el registro.
+  await p.evaluate(() => {
+    const f = globalThis.__f3d;
+    f.sector = "COLOSO"; f.fin = true;
+    f.op.onVictoria({ resultado: "victoria", tiempo: 60, enemigosDerrotados: 5, arma: "rifle", bajasPorArma: { rifle: 4, escopeta: 0, plasma: 0 } });
+  });
+  const guardada = await p.evaluate(() => JSON.parse(localStorage.getItem("ceniza.aventura.v1")).partida.faseActual);
+  const marca = await p.evaluate(() => localStorage.getItem("ceniza.aventura.v1.registroPendiente"));
+  registrar(guardada === "victoria" && marca === "1",
+    "la victoria se guarda al momento, antes de la espera, con el registro pendiente (fase " + guardada + ", marca " + marca + ")");
+  await esperar(4800);
+  await pasarHasta((m) => m === "victoria");
+  await esperar(1200);
+  const resumen = await p.evaluate(() => {
+    const reg = document.getElementById("reg");
+    const panel = document.querySelector(".av-resumen");
+    return {
+      panel: !!panel && getComputedStyle(panel).display !== "none",
+      texto: panel ? panel.textContent : "",
+      enHueco: !!reg.closest(".av-resumen-registro"),
+      visible: reg.classList.contains("show") && reg.getBoundingClientRect().width > 0,
+      href: reg.href,
+    };
+  });
+  registrar(resumen.panel && resumen.texto.includes("Arma favorita") && resumen.texto.includes("Rifle en la fase 3D"),
+    "tras el cuadro final sale el resumen de la partida");
+  registrar(resumen.enHueco && resumen.visible && resumen.href.includes("victoria"), "el enlace de registro está en el resumen");
+  const marcaTras = await p.evaluate(() => localStorage.getItem("ceniza.aventura.v1.registroPendiente"));
+  registrar(marcaTras === null, "con el resumen y el registro ofrecidos, la marca de registro pendiente se quita");
+  await p.getByRole("button", { name: "Volver al título" }).click();
+  await esperar(300);
+  const titulo = await p.evaluate(() => {
+    const reg = document.getElementById("reg");
+    const r = reg.getBoundingClientRect();
+    return { oculta: document.getElementById("aventura").hidden, mode: globalThis.__ceniza.mode,
+      visible: getComputedStyle(reg).display !== "none" && r.width > 0, dentro: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+      // Arriba a la izquierda (.en-titulo), como ♪ y GitHub a la derecha: no tapa los botones del título.
+      arriba: Math.abs(r.left - 12) <= 1 && Math.abs(r.top - 10) <= 1 };
+  });
+  registrar(titulo.oculta && titulo.mode === "title" && titulo.visible && titulo.dentro && titulo.arriba,
+    "Volver al título: la aventura se cierra y el registro de la victoria sigue visible en el título");
+  await p.keyboard.press("Space");
+  await esperar(300);
+  const jugando = await p.evaluate(() => ({ mode: globalThis.__ceniza.mode, visible: getComputedStyle(document.getElementById("reg")).display !== "none" }));
+  registrar(jugando.mode === "play" && !jugando.visible, "al jugar otra cosa (la arena), el registro de la victoria deja el título");
+  registrar(errores.length === 0, "recorrido del final sin errores de página" + (errores.length ? " (" + errores.join(" | ") + ")" : ""));
+  await contexto.close();
+}
+
+// Recargas de la página con la aventura en la fase 3D (Ceniza3D falso, ?prueba=1):
+// a) partida guardada al entrar en la 3D: al reabrir, el viajero está en 2D en la fogata y un aviso fijo dice que la
+//    partida sigue en la fase 3D y dónde está «Volver a la fase 3D»;
+// b) recarga durante los 4,5 s de la caída del Coloso (victoria ya guardada): al reabrir salen el resumen y el registro.
+async function recorridoRecargas3D(navegador, origen) {
+  const contexto = await navegador.newContext({ viewport: { width: 1280, height: 720 } });
+  await contexto.addInitScript(() => {
+    globalThis.__f3d = { op: null, sector: "S1", fin: false, arranques: 0 };
+    globalThis.Ceniza3D = {
+      start(op) {
+        const f = globalThis.__f3d;
+        f.op = op; f.sector = op.sectorInicial; f.fin = false; f.arranques += 1;
+        return { estado: () => ({ sector: f.sector, fase: null, terminado: f.fin }), pausar() {}, reanudar() {}, destruir() {} };
+      },
+    };
+  });
+  const p = await contexto.newPage();
+  const errores = [];
+  p.on("pageerror", (e) => errores.push(e.message));
+  await p.route((url) => url.origin !== origen, (ruta) => ruta.abort());
+  const modo = () => p.evaluate(() => globalThis.CENIZA_TEST.estado().modo);
+  const pasarHasta = async (fin) => {
+    for (let i = 0; i < 80; i++) {
+      const m = await modo();
+      if (fin(m)) return m;
+      if (m === "historia") await p.keyboard.press("KeyE");
+      else if (m === "ayuda") await p.keyboard.press("Escape");
+      await esperar(40);
+    }
+    return modo();
+  };
+  const abrir = async () => {
+    await p.goto(origen + "/index.html?prueba=1");
+    await p.keyboard.press("KeyV");
+    await p.waitForFunction(() => !!globalThis.CENIZA_TEST, null, { timeout: 20000 });
+  };
+  await abrir();
+  await pasarHasta((m) => m === "juego");
+  await p.evaluate(() => {
+    const T = globalThis.CenizaMundo.TIPOS_ENEMIGO;
+    globalThis.CENIZA_TEST.vencerJefe(Object.keys(T).find((id) => T[id].jefeX === true));
+  });
+  await pasarHasta((m) => m === "tres_d");
+  // a) Recarga con la partida en la fase 3D.
+  await abrir();
+  const trasAbrir = await pasarHasta((m) => m === "juego");
+  await esperar(6000);
+  const a = await p.evaluate(() => {
+    const e = globalThis.CENIZA_TEST.estado();
+    return { fase: e.fase, aviso: e.aviso, hud: document.querySelector(".av-raiz").textContent };
+  });
+  registrar(trasAbrir === "juego" && a.fase === "3d" && /sigue en la fase 3D/.test(a.aviso) && /Volver a la fase 3D/.test(a.aviso) &&
+    a.hud.includes("sigue en la fase 3D"),
+    "partida reabierta en la fase 3D: a los 6 s el aviso fijo sigue diciendo dónde está «Volver a la fase 3D» (" + a.aviso + ")");
+  // b) Volver a la 3D, vencer al Coloso y recargar antes de los 4,5 s.
+  await p.keyboard.press("Escape");
+  await p.getByRole("button", { name: "Volver a la fase 3D desde la pausa" }).click();
+  await pasarHasta((m) => m === "tres_d");
+  await p.evaluate(() => {
+    const f = globalThis.__f3d;
+    f.sector = "COLOSO"; f.fin = true;
+    f.op.onVictoria({ resultado: "victoria", tiempo: 60, enemigosDerrotados: 5, arma: "rifle", bajasPorArma: { rifle: 0, escopeta: 4, plasma: 0 } });
+  });
+  await esperar(1000);
+  await abrir();
+  await pasarHasta((m) => m === "victoria");
+  await esperar(1200);
+  const b = await p.evaluate(() => {
+    const reg = document.getElementById("reg");
+    const panel = document.querySelector(".av-resumen");
+    return {
+      panel: !!panel && getComputedStyle(panel).display !== "none",
+      texto: panel ? panel.textContent : "",
+      registro: reg.classList.contains("show") && !!reg.closest(".av-resumen-registro") && reg.href.includes("victoria"),
+      marca: localStorage.getItem("ceniza.aventura.v1.registroPendiente"),
+    };
+  });
+  registrar(b.panel && b.texto.includes("Escopeta en la fase 3D") && b.registro && b.marca === null,
+    "recarga durante la caída del Coloso: al reabrir salen el resumen (bajas 3D guardadas) y el registro, y la marca se quita");
+  // Tras ofrecerlo, la siguiente apertura ya empieza otra partida.
+  await p.getByRole("button", { name: "Volver al título" }).click();
+  await esperar(300);
+  await p.keyboard.press("KeyV");
+  await esperar(500);
+  const nueva = await p.evaluate(() => globalThis.CENIZA_TEST.estado().fase);
+  registrar(nueva === "2d", "con el registro ya ofrecido, AVENTURA empieza otra partida (fase " + nueva + ")");
+  registrar(errores.length === 0, "recargas en la fase 3D sin errores de página" + (errores.length ? " (" + errores.join(" | ") + ")" : ""));
+  await contexto.close();
 }
 
 async function main() {
@@ -146,6 +346,7 @@ async function main() {
         }
       }
       localStorage.removeItem(AV_CLAVE);
+      localStorage.removeItem(AV_RESPALDO);   // cada guardado no válido deja su copia (paso 6)
       return salida;
     });
     for (const nombre of ["corrupto", "vacío", "sin versión"]) {
@@ -158,14 +359,19 @@ async function main() {
       const N = globalThis.CenizaAventuraNucleo;
       const M = globalThis.CenizaMundo;
       const personaje = globalThis.CenizaDatos.personajePorDefecto();
-      // Una partida en "victoria" solo es válida con el jefe X vencido (aventura-nucleo, validación de la partida).
+      // Una partida ganada de verdad: jefe X vencido y registrarVictoria (deja colosoVencido, DEC-3).
       const jefeX = Object.keys(M.TIPOS_ENEMIGO).find((id) => M.TIPOS_ENEMIGO[id].jefeX === true);
-      const ganada = N.crearPartida({ personaje, semilla: 555 });
-      ganada.jefesVencidos = [jefeX];
-      ganada.faseActual = "victoria";
-      const valida = N.deserializar(N.serializar(ganada)).ok;
+      const en3d = N.registrarJefeVencido(N.crearPartida({ personaje, semilla: 555 }), jefeX).partida;
+      const ganada = N.registrarVictoria(en3d).partida;
+      const valida = N.deserializar(N.serializar(ganada)).ok && ganada.colosoVencido === true;
       avGuardar(ganada);
       const inicial = avPartidaInicial();
+      // Con el registro pendiente (recarga durante la caída del Coloso) la partida ganada sí se reabre, para ofrecer
+      // el resumen y el registro; avBorrarGuardado quita también la marca.
+      avMarcarRegistro(true);
+      const pendiente = avPartidaInicial();
+      avBorrarGuardado();
+      const marcaBorrada = localStorage.getItem(AV_REGISTRO) === null;
       const enCurso = N.crearPartida({ personaje, semilla: 777 });
       avGuardar(enCurso);
       const reanudada = avPartidaInicial();
@@ -176,6 +382,9 @@ async function main() {
         mismoPersonaje: JSON.stringify(inicial.personaje) === JSON.stringify(ganada.personaje),
         semillaTrasGanar: inicial.semilla,
         semillaEnCurso: reanudada.semilla,
+        pendienteFase: pendiente.faseActual,
+        pendienteSemilla: pendiente.semilla,
+        marcaBorrada,
       };
     });
     registrar(reanudar.valida, "la partida ganada de la prueba es un guardado válido (jefe X vencido)");
@@ -183,9 +392,72 @@ async function main() {
     registrar(reanudar.mismoPersonaje, "tras ganar, la partida nueva conserva el personaje");
     registrar(reanudar.semillaTrasGanar !== 555, "tras ganar, la partida nueva es otra (semilla distinta de la ganada)");
     registrar(reanudar.semillaEnCurso === 777, "una partida en curso guardada se reanuda con su semilla (" + reanudar.semillaEnCurso + ")");
+    registrar(reanudar.pendienteFase === "victoria" && reanudar.pendienteSemilla === 555 && reanudar.marcaBorrada,
+      "con el registro pendiente la partida ganada se reabre (fase " + reanudar.pendienteFase + ") y avBorrarGuardado quita la marca");
+
+    // 5) DEC-3: un guardado manipulado en "victoria" sin el Coloso vencido se reanuda en la fase 3D, no como ganado.
+    const manipulada = await pagina.evaluate(() => {
+      const N = globalThis.CenizaAventuraNucleo;
+      const M = globalThis.CenizaMundo;
+      const jefeX = Object.keys(M.TIPOS_ENEMIGO).find((id) => M.TIPOS_ENEMIGO[id].jefeX === true);
+      const en3d = N.registrarJefeVencido(N.crearPartida({ semilla: 888 }), jefeX).partida;
+      const texto = JSON.parse(N.serializar(en3d));
+      texto.partida.faseActual = "victoria";
+      localStorage.setItem(AV_CLAVE, JSON.stringify(texto));
+      const inicial = avPartidaInicial();
+      // Guardado de victoria anterior a colosoVencido y a los campos 3D (código viejo): reentra en el Coloso, el
+      // último sector alcanzado (decisión 3), con S1-S3 y el Coloso ya cobrados (su XP no se repite).
+      const vieja = JSON.parse(N.serializar(en3d));
+      vieja.partida.faseActual = "victoria";
+      for (const k of ["colosoVencido", "sector3d", "sectores3d", "tiempoJugado"]) delete vieja.partida[k];
+      localStorage.setItem(AV_CLAVE, JSON.stringify(vieja));
+      const deVieja = avPartidaInicial();
+      localStorage.removeItem(AV_CLAVE);
+      return {
+        fase: inicial.faseActual, semilla: inicial.semilla, sector: inicial.sector3d, respaldo: localStorage.getItem(AV_RESPALDO),
+        vieja: { fase: deVieja.faseActual, sector: deVieja.sector3d, superados: deVieja.sectores3d.join(",") },
+      };
+    });
+    registrar(manipulada.fase === "3d" && manipulada.semilla === 888 && manipulada.sector === "S1",
+      "una «victoria» sin colosoVencido se reanuda en la fase 3D en su punto de control (fase " + manipulada.fase +
+      ", sector " + manipulada.sector + ", semilla " + manipulada.semilla + ")");
+    registrar(manipulada.vieja.fase === "3d" && manipulada.vieja.sector === "COLOSO" && manipulada.vieja.superados === "S1,S2,S3,COLOSO",
+      "una victoria del formato viejo (sin sector3d) reentra en el Coloso con S1-S3 y el Coloso ya cobrados (fase " + manipulada.vieja.fase +
+      ", sector " + manipulada.vieja.sector + ", superados " + manipulada.vieja.superados + ")");
+    registrar(manipulada.respaldo === null, "un guardado válido (normalizado) no crea respaldo");
+
+    // 6) P1-#42: un guardado no válido se copia a .respaldo antes de que el siguiente guardado lo sobrescriba;
+    //    REINICIAR PROGRESO (avBorrarGuardado) borra las dos claves.
+    const respaldo = await pagina.evaluate(() => {
+      const N = globalThis.CenizaAventuraNucleo;
+      localStorage.removeItem(AV_RESPALDO);
+      const roto = '{"version":"ceniza.aventura.v1","partida":{"nivel":"roto"}}';
+      localStorage.setItem(AV_CLAVE, roto);
+      const leida = avLeer();
+      const nueva = N.crearPartida({ semilla: 4321 });
+      avGuardar(nueva);
+      const tras = { leida, principal: localStorage.getItem(AV_CLAVE), copia: localStorage.getItem(AV_RESPALDO) };
+      avBorrarGuardado();
+      return {
+        leidaNull: tras.leida === null,
+        principalNueva: tras.principal === N.serializar(nueva),
+        copiaOriginal: tras.copia === roto,
+        borradas: localStorage.getItem(AV_CLAVE) === null && localStorage.getItem(AV_RESPALDO) === null,
+      };
+    });
+    registrar(respaldo.leidaNull && respaldo.principalNueva, "tras un guardado no válido, el siguiente guardado escribe la partida nueva");
+    registrar(respaldo.copiaOriginal, "el guardado no válido queda copiado en ceniza.aventura.v1.respaldo");
+    registrar(respaldo.borradas, "avBorrarGuardado borra la partida y su respaldo");
 
     for (const e of errores) registrar(false, "Error en la página: " + e);
     await contexto.close();
+
+    // 7) Final de la fase 3D en la página real (?prueba=1), con un Ceniza3D falso (sin WebGL): la caída se ve 4,5 s
+    //    antes de volver a la fogata (D17) y la pausa ofrece volver a la 3D; la victoria se guarda al momento, el
+    //    resumen lleva el enlace de registro y, al volver al título, el enlace sigue allí hasta que se juega otra cosa.
+    await recorridoFinal3D(navegador, origen);
+    // 8) Recargas con la partida en la fase 3D y durante la caída del Coloso.
+    await recorridoRecargas3D(navegador, origen);
   } finally {
     await navegador.close();
     servidor.close();

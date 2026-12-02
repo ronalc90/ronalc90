@@ -91,6 +91,10 @@ class Elemento {
   focus() {
     this.ownerDocument.activeElement = this;
   }
+  // Desplazamiento hasta el elemento: se anota en el documento (doc.vistos) para comprobar qué paneles se muestran.
+  scrollIntoView(opciones) {
+    this.ownerDocument.vistos.push({ elemento: this, opciones });
+  }
   getContext(tipo) {
     if (tipo !== "2d") return null;
     if (!this.contexto) this.contexto = contextoDeDibujo();
@@ -103,6 +107,7 @@ class Documento {
   constructor() {
     this.activeElement = null;
     this.oyentes = {};
+    this.vistos = [];
   }
   createElement(tag) {
     return new Elemento(tag, this);
@@ -148,9 +153,12 @@ function cargar(url, opciones = {}) {
 // Monta la aventura con una partida nueva y registra cada llamada de retorno.
 // Por defecto el despertar (inicio), la zona 1 y el cuadro de controles ya están vistos (si no, sus cuadros
 // abren al montar). Opciones: sinInicio, sinZona1, sinControles (no marcarlos), nucleos, usos (parcial),
-// armas, semilla, vida. registro.guardados guarda cada partida que llega a onGuardar (la copia tal como la recibe la página).
+// armas, semilla, vida, xp (sin cambiar el nivel), historia (claves ya vistas), consumibles y ventana (objeto con addEventListener que hace
+// de window: recibe el blur). registro.guardados guarda cada partida que llega a onGuardar (la copia tal como la
+// recibe la página) y registro.victoria la partida de onVictoria.
 function montarEn(contexto, extra = {}) {
   const doc = new Documento();
+  if (extra.ventana) doc.defaultView = extra.ventana;
   const contenedor = doc.createElement("div");
   const N = contexto.CenizaAventuraNucleo;
   const D = contexto.CenizaDatos;
@@ -162,7 +170,11 @@ function montarEn(contexto, extra = {}) {
   if (extra.usos) Object.assign(partida.usos, extra.usos);
   if (extra.armas) partida.armas = extra.armas.slice();
   if (extra.vida !== undefined) partida.vida = extra.vida;
-  const registro = { onGuardar: 0, onFase3D: 0, onVictoria: 0, onSalir: 0, guardados: [], salas: [] };
+  if (extra.xp !== undefined) partida.xp = extra.xp;
+  for (const clave of extra.historia || []) partida = N.marcarHistoria(partida, clave);
+  if (extra.consumibles) Object.assign(partida.consumibles, extra.consumibles);
+  for (const j of extra.jefes || []) partida = N.registrarJefeVencido(partida, j).partida;
+  const registro = { onGuardar: 0, onFase3D: 0, onVictoria: 0, onSalir: 0, guardados: [], salas: [], victoria: null };
   const control = contexto.CenizaAventuraUI.montar({
     contenedor,
     partida,
@@ -172,7 +184,7 @@ function montarEn(contexto, extra = {}) {
     },
     onSala: (salaId) => { registro.salas.push(salaId); },
     onFase3D: () => { registro.onFase3D += 1; },
-    onVictoria: () => { registro.onVictoria += 1; },
+    onVictoria: (p) => { registro.onVictoria += 1; registro.victoria = p; },
     onSalir: () => { registro.onSalir += 1; },
   });
   return { doc, contenedor, control, registro };
@@ -221,6 +233,7 @@ function con3DFalso(contexto) {
   contexto.Ceniza3D = {
     start(op) {
       f.op = op;
+      f.sector = op.sectorInicial || "S1";   // el sector de arranque es el punto de control que pide la aventura
       return {
         estado: () => ({ sector: f.sector, fase: f.fase, terminado: f.terminado }),
         pausar() { f.pausas += 1; },
@@ -257,6 +270,27 @@ test("CENIZA_TEST solo existe con prueba=1 en la URL y tiene los ganchos documen
   }
   b.control.destruir();
   assert.equal(conPrueba.CENIZA_TEST, undefined, "destruir debe retirar el gancho");
+});
+
+test("G6-01 (DEC-7, P1-#97): CENIZA_TEST exige el parámetro prueba exactamente igual a \"1\"", () => {
+  const casos = [
+    ["http://localhost/aventura?noprueba=10", false],
+    ["http://localhost/aventura?prueba=10", false],
+    ["http://localhost/aventura?prueba=0", false],
+    ["http://localhost/aventura?x=1#prueba=1", false],
+    ["http://localhost/aventura?sector=S1&prueba=1", true],
+    ["http://localhost/aventura?prueba=1#ancla", true],
+  ];
+  // Con URLSearchParams (como en el navegador) y sin él (el contexto vm no lo trae: rama de reserva).
+  for (const conParams of [true, false]) {
+    for (const [url, espera] of casos) {
+      const contexto = cargar(url);
+      if (conParams) contexto.URLSearchParams = URLSearchParams;
+      const { control } = montarEn(contexto);
+      assert.equal(typeof contexto.CENIZA_TEST === "object", espera, `${url} (URLSearchParams: ${conParams})`);
+      control.destruir();
+    }
+  }
 });
 
 test("avanzar(10) simula diez segundos de juego sin lanzar", () => {
@@ -491,7 +525,8 @@ test("fase 3D: cuadros de sector y del Coloso al cambiar, con pausa y reanudaci�
   cerrarHistoria(contenedor);   // entrada y S1
   assert.equal(gancho.estado().modo, "tres_d", "la fase 3D está activa");
   assert.ok(f.op, "Ceniza3D.start recibió sus opciones");
-  assert.equal(f.op.sectorInicial, undefined, "el arranque es S1 por defecto");
+  assert.equal(f.op.sectorInicial, "S1", "el arranque va al punto de control (S1 en una partida nueva)");
+  assert.equal(f.op.semilla, 42, "semilla de la partida + muertes (0)");
   // Cambio a S2 en mitad de la fase: se pausa, sale el cuadro y al cerrar se reanuda.
   f.sector = "S2";
   gancho.avanzar(1 / 60);
@@ -514,8 +549,14 @@ test("fase 3D: cuadros de sector y del Coloso al cambiar, con pausa y reanudaci�
   gancho.avanzar(1 / 60);
   assert.ok(gancho.estado().dialogo.titulo.includes("Brazos"), "la fase 2 del Coloso se llama Brazos");
   cerrarHistoria(contenedor);
-  // Victoria: el final sale antes de cerrar la fase 3D y de avisar a la página.
+  // Victoria: la caída del Coloso se ve 4,5 s (D17) y después el final sale antes de cerrar la fase 3D y de avisar a
+  // la página.
   f.op.onVictoria({ resultado: "victoria" });
+  assert.equal(gancho.estado().modo, "tres_d", "la fase 3D sigue a la vista al caer el Coloso");
+  gancho.avanzar(4.4);
+  assert.equal(gancho.estado().modo, "tres_d");
+  assert.equal(f.destruidos, 0, "la fase 3D sigue montada durante la espera");
+  gancho.avanzar(0.2);
   assert.equal(gancho.estado().modo, "historia", "el final abre su cuadro");
   assert.equal(gancho.estado().dialogo.total, 3, "dos líneas del final y la pregunta");
   assert.equal(registro.onVictoria, 0, "onVictoria va después del cuadro");
@@ -638,10 +679,12 @@ test("inicio: una partida nueva abre el despertar antes de moverse, lo marca con
 
 test("muerte: al volver a la fogata sale su cuadro (fogata:morir) y el viajero recupera la vida", () => {
   const contexto = cargar(CON_PRUEBA);
-  // Con una sola vida, el contacto con el arenero de Z1.1 (450, 440) deja al viajero caído.
+  // Con una sola vida, el contacto con el arenero del suelo de Z1.1 deja al viajero caído. Antes se espera a que
+  // pase la invulnerabilidad de entrada (0,5 s, AV-14) y se coloca al viajero sobre el arenero.
   const { contenedor, control } = montarEn(contexto, { vida: 1 });
   const gancho = contexto.CENIZA_TEST;
-  gancho.colocar(450, 440);
+  gancho.avanzar(0.6);
+  gancho.colocar(gancho.enemigos().find((e) => e.y === 440).x, 440);
   for (let i = 0; i < 60 && !gancho.estado().muerto; i++) gancho.avanzar(0.1);
   assert.equal(gancho.estado().muerto, true, "el contacto con el arenero mata al viajero");
   // Pantalla de caída (1,5 s) y vuelta a la última fogata: el cuadro sale al volver.
@@ -673,10 +716,13 @@ test("fogata: encender una fogata en otra zona guarda esa sala; el guardado al e
   cerrarHistoria(contenedor);   // cuadro de la zona 2
   const alEntrar = plano(registro.guardados.find((g) => g.historia.includes("zona:2")));
   assert.equal(alEntrar.sala, "Z1.1", "el guardado de la entrada en Z2 apunta a la fogata de Z1");
-  // Junto a la fogata de Z2.1: E abre su cuadro (fogata:2) y luego el panel.
+  // Junto a la fogata de Z2.1: E la enciende (AV-05: guarda ya con la sala real) y abre su cuadro (fogata:2) y
+  // luego el panel.
   gancho.colocar(96, 440);
   doc.dispatch("keydown", { key: "e" });
   gancho.avanzar(1 / 60);
+  const alPulsarE = plano(registro.guardados.find((g) => g.ultimaFogata === "Z2.1"));
+  assert.equal(alPulsarE.sala, "Z2.1", "E enciende la fogata y guarda en ella, sin pasar por Descansar");
   assert.equal(gancho.estado().dialogo.titulo, "Fogata · Ciudad de cristal");
   cerrarHistoria(contenedor);
   assert.equal(gancho.estado().modo, "fogata");
@@ -685,6 +731,32 @@ test("fogata: encender una fogata en otra zona guarda esa sala; el guardado al e
   assert.equal(encendido.sala, "Z2.1", "encender la fogata guarda la sala real");
   assert.equal(encendido.ultimaFogata, "Z2.1");
   assert.equal(gancho.estado().sala, "Z2.1");
+  control.destruir();
+});
+
+test("fogata: la pista de E dice «encender» en una fogata apagada y «descansar» en la ya encendida", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const { doc, contenedor, control } = montarEn(contexto);
+  const g = contexto.CENIZA_TEST;
+  for (const s of ["Z1.2", "Z1.3", "Z1.JEFE"]) g.entrarSala(s);
+  cerrarHistoria(contenedor);
+  g.vencerJefe("guardian-duna");
+  cerrarHistoria(contenedor);
+  assert.equal(g.entrarSala("Z2.1").ok, true);
+  cerrarHistoria(contenedor);
+  g.matarEnemigosDeSala();
+  g.colocar(96, 440);
+  g.avanzar(1 / 60);
+  assert.equal(porClase(contenedor, "av-solo-lector").textContent, "E: encender fogata", "Z2.1 aún no encendida");
+  doc.dispatch("keydown", { key: "e" });
+  g.avanzar(1 / 60);
+  cerrarHistoria(contenedor);
+  assert.equal(g.estado().modo, "fogata");
+  doc.dispatch("keydown", { key: "Escape", code: "Escape" });
+  g.avanzar(1 / 60);
+  assert.equal(g.estado().modo, "juego");
+  g.avanzar(1 / 60);
+  assert.equal(porClase(contenedor, "av-solo-lector").textContent, "E: descansar", "Z2.1 ya encendida");
   control.destruir();
 });
 
@@ -725,7 +797,7 @@ test("CA-03 con el juego real a 60 Hz: el arco nunca supera el 95 % de la hoja c
     assert.ok(ataquesArco.length >= 10, "se miden al menos diez ráfagas del arco");
     const espaciadoArco = (ataquesArco[ataquesArco.length - 1] - ataquesArco[0]) / (ataquesArco.length - 1);
     assert.equal(cicloHoja, 56, `ciclo de la hoja a 60 Hz, maestría ${m}`);
-    assert.equal(espaciadoArco, [14, 18, 26, 26][m], `espaciado de la ráfaga a 60 Hz, maestría ${m}`);
+    assert.equal(espaciadoArco, [10, 18, 26, 26][m], `espaciado de la ráfaga a 60 Hz, maestría ${m}`);
     const d = plano(D.danoHoja(m));
     const dpsHoja = (d.golpes.reduce((s, x) => s + x, 0) + d.onda) / (cicloHoja / 60);
     const dpsArco = (D.MULTIDISPARO_ARCO[m] * D.danoPorGolpe("arco", m)) / (espaciadoArco / 60);
@@ -737,7 +809,8 @@ test("CA-03 con el juego real a 60 Hz: el arco nunca supera el 95 % de la hoja c
     control.destruir();
   }
   assert.deepEqual(cuadros.hoja, [67.5, 72.86, 81.43, 87.86], "DPS de la hoja a 60 Hz (docs 7.5)");
-  assert.deepEqual(cuadros.arco, [38.57, 66.67, 76.15, 83.08], "DPS del arco a 60 Hz (docs 7.5)");
+  // DEC-4: con maestría 0 el arco pasa de 38,57 (57 %) a 54,0 (80 % de la hoja a 60 Hz).
+  assert.deepEqual(cuadros.arco, [54, 66.67, 76.15, 83.08], "DPS del arco a 60 Hz (docs 7.5)");
 });
 
 // Escape y P con un cuadro de sector abierto en la fase 3D. shooter3d.js escucha Escape y P en window y alterna
@@ -880,7 +953,7 @@ test("controles en táctil: la leyenda usa los nombres de los botones táctiles"
   const contexto = cargar(CON_PRUEBA, { tactil: true });
   const { contenedor, control } = montarEn(contexto, { sinControles: true });
   const nombres = textosDe(contenedor, "DT");
-  for (const nombre of ["Izquierda y Derecha", "Saltar", "Atacar", "Esquivar", "Arma", "E", "||"]) {
+  for (const nombre of ["Izquierda y Derecha", "Saltar", "Atacar", "Esquivar", "Arma", "E", "Curar", "Bomba", "||"]) {
     assert.ok(nombres.includes(nombre), `falta el botón «${nombre}» en la leyenda`);
   }
   assert.ok(!nombres.includes("A / D o flechas"), "en táctil no se listan las teclas");
@@ -898,7 +971,7 @@ test("pistas: llegar a la fogata avisa una sola vez, se guarda y no cuenta el ap
   assert.equal(gancho.estado().pista, "", "lejos de la fogata no hay pista");
   gancho.colocar(96, 440);        // la fogata de Z1.1 está en x 96
   gancho.avanzar(0.1);
-  assert.equal(gancho.estado().pista, "E enciende la fogata: guarda y cura.");
+  assert.equal(gancho.estado().pista, "E enciende la fogata: guarda. Descansar cura y hace volver a los enemigos.");
   assert.ok(gancho.estado().ayudas.includes("fogata"), "la pista queda marcada");
   const guardado = plano(registro.guardados[registro.guardados.length - 1]);
   assert.ok(guardado.ayudas.includes("fogata"), "el guardado lleva la pista vista");
@@ -1045,6 +1118,1041 @@ test("cadencia del arco en el bucle de pantalla: fotogramas entre flechas para m
     const intervalos = disparos.slice(1).map((k, i) => k - disparos[i]);
     const esperado = fotogramasHastaCero(D.cooldownArco(m));
     assert.deepEqual(intervalos, [esperado, esperado, esperado], `maestría ${m}: fotogramas entre flechas`);
-    assert.equal(esperado, [14, 18, 26, 26][m], `maestría ${m}: el cooldown del arco a 60 Hz de docs 7.5`);
+    assert.equal(esperado, [10, 18, 26, 26][m], `maestría ${m}: el cooldown del arco a 60 Hz de docs 7.5`);
   }
+});
+
+// ----------------------------------------------------------------- G4: núcleo, reglas y guardado de la 2D
+
+// Segundos que la fase 3D sigue a la vista tras la caída o la victoria (FISICA.finalVistaT, D17).
+const FINAL_VISTA_T = 4.5;
+
+// Cuadros ya vistos para que la fase 3D arranque sin diálogos (así se cuentan los guardados uno a uno).
+const HISTORIA_3D = ["jefe:guardian-chatarra:caida", "3d:entrada", "3d:S1", "3d:S2", "3d:S3", "fogata:1", "fogata:morir"];
+
+// Desde la fogata de Z1.1: E la enciende y abre el panel; «Volver a la fase 3D» arranca la fase 3D otra vez.
+function volverA3d(doc, contenedor, gancho) {
+  gancho.colocar(96, 440);
+  doc.dispatch("keydown", { key: "e" });
+  gancho.avanzar(1 / 60);
+  assert.equal(gancho.estado().modo, "fogata", "la fogata está abierta");
+  pulsar(botonPorEtiqueta(contenedor, "Volver a la fase 3D"));
+  assert.equal(gancho.estado().modo, "tres_d", "vuelve a la fase 3D");
+}
+
+test("partida reabierta en la fase 3D: aviso fijo con dónde está «Volver a la fase 3D»; uno nuevo no", () => {
+  const contexto = cargar(CON_PRUEBA);
+  con3DFalso(contexto);
+  const { control } = montarEn(contexto, { jefes: ["guardian-chatarra"], historia: HISTORIA_3D });
+  const g = contexto.CENIZA_TEST;
+  assert.equal(g.estado().fase, "3d");
+  assert.equal(g.estado().modo, "juego", "se reabre en 2D, en la última fogata");
+  assert.match(g.estado().aviso, /sigue en la fase 3D/);
+  assert.match(g.estado().aviso, /Volver a la fase 3D/);
+  g.avanzar(10);
+  assert.match(g.estado().aviso, /sigue en la fase 3D/, "el aviso sigue a los 10 s");
+  control.destruir && control.destruir();
+  // Una partida en la fase 2D no muestra ese aviso.
+  const otro = cargar(CON_PRUEBA);
+  montarEn(otro);
+  assert.doesNotMatch(otro.CENIZA_TEST.estado().aviso, /fase 3D/);
+});
+
+test("cambio de sector y caída entre dos sondeos de vigilar3d: el sector superado cuenta (punto de control y XP)", () => {
+  for (const fin of ["caida", "salida"]) {
+    const contexto = cargar(CON_PRUEBA);
+    const f = con3DFalso(contexto);
+    const { control } = montarEn(contexto, { historia: HISTORIA_3D });
+    const g = contexto.CENIZA_TEST;
+    g.vencerJefe("guardian-chatarra");
+    assert.equal(g.estado().modo, "tres_d");
+    const xp0 = g.estado().xp;
+    for (let i = 0; i < 16; i++) f.op.onXP(5, "dron");   // 80 de XP en S1
+    // S1 -> S2 y el intento termina en S2 en el mismo fotograma: vigilar3d no llega a ver el cambio.
+    f.sector = "S2";
+    if (fin === "caida") {
+      f.op.onCaida({ resultado: "caida", sector: "S2", tiempo: 40 });
+      g.avanzar(FINAL_VISTA_T);
+    } else {
+      f.op.onSalir({ resultado: "salida", sector: "S2", tiempo: 40 });
+    }
+    assert.equal(g.estado().sector3d, "S2", fin + ": el punto de control pasa a S2");
+    assert.equal(g.estado().xp, xp0 + 80, fin + ": la XP de S1 se cobra");
+    assert.deepEqual(plano(g.estado().sectores3d), ["S1"]);
+    control.destruir();
+  }
+});
+
+test("G4-02/03/05/12: punto de control 3D, XP de sector solo al superarlo (caer y salir valen igual) y autoguardados", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const f = con3DFalso(contexto);
+  const { doc, contenedor, control, registro } = montarEn(contexto, { historia: HISTORIA_3D });
+  const g = contexto.CENIZA_TEST;
+  const antes = registro.onGuardar;
+  g.vencerJefe("guardian-chatarra");
+  assert.equal(g.estado().modo, "tres_d");
+  assert.equal(registro.onGuardar - antes, 2, "un guardado al vencer al jefe (con su cuadro ya visto) y otro al entrar en 3D");
+  const trasJefe = plano(registro.guardados[antes]);
+  assert.ok(trasJefe.jefesVencidos.includes("guardian-chatarra"), "el autoguardado del jefe lo incluye");
+  // AV-10: el cofre del jefe X se abre solo al vencerlo, con su recompensa en el aviso y en el guardado.
+  assert.ok(trasJefe.cofresAbiertos.includes("Z4.JEFE#0"), "el cofre de Z4.JEFE queda abierto");
+  assert.ok(trasJefe.inventario.length >= 1, "su pieza está en el inventario");
+  // Los núcleos del cofre se consolidan ya (se entra en la 3D sin cruzar puerta): una caída en la 3D no los borra.
+  const nucleosCofre = g.estado().nucleos;
+  assert.ok(nucleosCofre > 0, "el cofre del jefe X da núcleos");
+  assert.equal(g.estado().nucleosSala, 0, "sin núcleos por consolidar al entrar en la 3D");
+  assert.equal(trasJefe.nucleosSala, 0, "el autoguardado del jefe ya los lleva consolidados");
+  assert.equal(trasJefe.nucleos, nucleosCofre);
+  const xp0 = g.estado().xp;
+  assert.equal(f.op.sectorInicial, "S1");
+  assert.equal(f.op.semilla, 42);
+  assert.match(f.op.avisoCaida, /XP del sector a medias se pierde/, "el panel «Has caído» avisa de la XP que no se conserva");
+  // a) S1 a medias y caída: la XP del sector no se cobra (antes subía 90 en cada intento: FL-10).
+  for (let i = 0; i < 18; i++) f.op.onXP(5, "dron");
+  assert.equal(g.estado().xp, xp0, "la XP 3D espera al final del sector");
+  f.op.onCaida({ resultado: "caida", tiempo: 30 });
+  g.avanzar(FINAL_VISTA_T);   // la caída se ve 4,5 s antes de volver a la fogata (D17)
+  assert.equal(g.estado().modo, "juego");
+  assert.equal(g.estado().xp, xp0, "caer en S1 no cobra la XP de S1");
+  assert.equal(g.estado().nucleos, nucleosCofre, "caer en la 3D no borra los núcleos del cofre del jefe X");
+  // b) Reentrada en S1 con otra disposición (semilla + muertes). Salir vale lo mismo que caer (AV-13) y guarda.
+  volverA3d(doc, contenedor, g);
+  assert.equal(f.op.sectorInicial, "S1");
+  assert.equal(f.op.semilla, 43, "semilla de la partida + 1 muerte (BAL-11)");
+  for (let i = 0; i < 18; i++) f.op.onXP(5, "dron");
+  const g1 = registro.onGuardar;
+  f.op.onSalir({ resultado: "salida", tiempo: 20 });
+  assert.equal(g.estado().modo, "pausa");
+  assert.equal(g.estado().xp, xp0, "salir en S1 tampoco cobra la XP");
+  assert.equal(registro.onGuardar - g1, 1, "salir guarda");
+  control.reanudar();
+  // c) Superar S1: se cobra una vez, el punto de control pasa a S2 y se guarda (un guardado por sector).
+  volverA3d(doc, contenedor, g);
+  assert.equal(f.op.semilla, 43, "salir no cuenta como muerte");
+  for (let i = 0; i < 18; i++) f.op.onXP(5, "dron");
+  const g2 = registro.onGuardar;
+  f.sector = "S2";
+  g.avanzar(1 / 60);
+  assert.equal(g.estado().xp, xp0 + 90, "S1 se cobra al superarlo");
+  assert.equal(g.estado().sector3d, "S2");
+  assert.deepEqual(plano(g.estado().sectores3d), ["S1"]);
+  assert.equal(registro.onGuardar - g2, 1, "un guardado al cambiar de sector");
+  assert.equal(plano(registro.guardados[registro.guardados.length - 1]).sector3d, "S2");
+  // d) S2 a medias y caída: la reentrada empieza en S2.
+  f.op.onXP(10, "elite");
+  f.op.onCaida({ resultado: "caida", tiempo: 15 });
+  g.avanzar(FINAL_VISTA_T);
+  assert.equal(g.estado().xp, xp0 + 90);
+  volverA3d(doc, contenedor, g);
+  assert.equal(f.op.sectorInicial, "S2", "punto de control en S2");
+  assert.equal(f.op.semilla, 44);
+  // e) Pasar a S3 y caer: «Volver a la fase 3D» arranca en S3 (con las armas previas, que entrega Ceniza3D).
+  f.op.onXP(10, "elite");
+  f.sector = "S3";
+  g.avanzar(1 / 60);
+  assert.equal(g.estado().xp, xp0 + 100);
+  f.op.onCaida({ resultado: "caida", tiempo: 12 });
+  g.avanzar(FINAL_VISTA_T);
+  volverA3d(doc, contenedor, g);
+  assert.equal(f.op.sectorInicial, "S3", "tras pasar a S3 y caer, se vuelve a S3");
+  assert.equal(f.op.semilla, 45);
+  control.destruir();
+});
+
+test("G4-04: tiempoJugado suma la 2D y todos los intentos 3D (caída incluida); la victoria lo entrega a la página", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const f = con3DFalso(contexto);
+  const { doc, contenedor, control, registro } = montarEn(contexto, { historia: HISTORIA_3D.concat(["final"]) });
+  const g = contexto.CENIZA_TEST;
+  g.avanzar(10);
+  g.vencerJefe("guardian-chatarra");
+  f.op.onCaida({ resultado: "caida", tiempo: 50.5 });
+  g.avanzar(FINAL_VISTA_T);
+  // El guardado de la vuelta a la fogata ya lleva la 2D y el intento 3D caído.
+  const trasCaer = plano(registro.guardados[registro.guardados.length - 1]);
+  assert.equal(trasCaer.tiempoJugado, Math.floor(g.estado().tiempo + 50.5 + 1e-6), "la caída 3D cuenta en el guardado");
+  g.avanzar(5);
+  volverA3d(doc, contenedor, g);
+  f.sector = "COLOSO";
+  f.op.onVictoria({ resultado: "victoria", tiempo: 70.25 });
+  g.avanzar(FINAL_VISTA_T);
+  assert.equal(registro.onVictoria, 1);
+  const ganada = plano(registro.victoria);
+  const total = g.estado().tiempo + 50.5 + 70.25;
+  assert.equal(ganada.tiempoJugado, Math.floor(total + 1e-6), `2D ${g.estado().tiempo} s + 3D 120,75 s`);
+  assert.equal(ganada.faseActual, "victoria");
+  assert.equal(ganada.colosoVencido, true, "la victoria deja rastro (DEC-3)");
+  control.destruir();
+});
+
+test("G4-08 búfer de salto: W pulsada 1 a 7 fotogramas antes de aterrizar salta al aterrizar; 9 antes, no", () => {
+  // Monta, deja al viajero en el suelo de Z1.1 sin enemigos y salta. Devuelve el gancho tras el primer salto.
+  const saltar = () => {
+    const contexto = cargar(CON_PRUEBA);
+    const { doc, control } = montarEn(contexto);
+    const g = contexto.CENIZA_TEST;
+    g.matarEnemigosDeSala();
+    g.colocar(700, 440);
+    g.avanzar(2 / 60);
+    assert.equal(g.estado().jugador.enSuelo, true);
+    doc.dispatch("keydown", { key: "w" });
+    return { g, doc, control };
+  };
+  // Referencia: fotogramas hasta volver a pisar.
+  const ref = saltar();
+  let L = 0;
+  do {
+    ref.g.avanzar(1 / 60);
+    L++;
+  } while (!ref.g.estado().jugador.enSuelo && L < 120);
+  ref.control.destruir();
+  assert.ok(L > 30 && L < 60, `el salto dura ${L} fotogramas`);
+  const saltaAlAterrizar = (n) => {
+    const { g, doc, control } = saltar();
+    for (let p = 1; p <= L + 1; p++) {
+      if (p === L - n + 1) doc.dispatch("keydown", { key: "w" });
+      g.avanzar(1 / 60);
+    }
+    const y = g.estado().jugador.y;
+    control.destruir();
+    return y < 440;
+  };
+  for (let n = 1; n <= 7; n++) assert.equal(saltaAlAterrizar(n), true, `W ${n} fotogramas antes de aterrizar`);
+  assert.equal(saltaAlAterrizar(9), false, "W 9 fotogramas (0,15 s) antes: el búfer de 0,12 s ya caducó");
+});
+
+test("G4-08 coyote: W hasta 6 fotogramas (0,10 s) después de dejar una plataforma salta; 7 después, no", () => {
+  const prueba = (k) => {
+    const contexto = cargar(CON_PRUEBA);
+    const { doc, control } = montarEn(contexto);
+    const g = contexto.CENIZA_TEST;
+    g.matarEnemigosDeSala();
+    g.colocar(330, 360);   // plataforma de Z1.1 de x 180 a 340, y 360
+    g.avanzar(2 / 60);
+    assert.equal(g.estado().jugador.y, 360);
+    doc.dispatch("keydown", { key: "d" });
+    for (let i = 0; i < 60 && g.estado().jugador.enSuelo; i++) g.avanzar(1 / 60);
+    assert.equal(g.estado().jugador.enSuelo, false, "deja de pisar la plataforma andando");
+    for (let i = 1; i < k; i++) g.avanzar(1 / 60);
+    const yAntes = g.estado().jugador.y;
+    doc.dispatch("keydown", { key: "w" });
+    g.avanzar(1 / 60);
+    const sube = g.estado().jugador.y < yAntes;
+    control.destruir();
+    return sube;
+  };
+  assert.equal(prueba(1), true, "W en el primer fotograma en el aire");
+  assert.equal(prueba(5), true, "W 5 fotogramas después");
+  assert.equal(prueba(6), true, "W 6 fotogramas (0,10 s) después: el coyote dura 6 fotogramas");
+  assert.equal(prueba(7), false, "W 7 fotogramas después: el coyote de 0,10 s caducó");
+});
+
+test("G4-08 búfer de ataque: J a 0,1 s del fin del enfriamiento ataca al terminar; a 0,2 s, no", () => {
+  const prueba = (esperaFotogramas) => {
+    const contexto = cargar(CON_PRUEBA);
+    const { doc, control } = montarEn(contexto);
+    const g = contexto.CENIZA_TEST;
+    g.matarEnemigosDeSala();
+    g.colocar(700, 440);
+    g.avanzar(2 / 60);
+    doc.dispatch("keydown", { key: "j" });
+    g.avanzar(1 / 60);
+    assert.equal(g.cooldownArma(), 0.25, "primer golpe de la hoja");
+    for (let i = 0; i < esperaFotogramas; i++) g.avanzar(1 / 60);
+    doc.dispatch("keydown", { key: "j" });
+    let ataques = 0;
+    let previo = g.cooldownArma();
+    for (let i = 0; i < 20; i++) {
+      g.avanzar(1 / 60);
+      if (g.cooldownArma() > previo) ataques++;
+      previo = g.cooldownArma();
+    }
+    control.destruir();
+    return ataques;
+  };
+  assert.equal(prueba(9), 1, "J con 0,1 s de enfriamiento por delante: el golpe sale al terminar");
+  assert.equal(prueba(3), 0, "J con 0,2 s por delante: el búfer de 0,15 s caduca antes");
+});
+
+test("G4-09 doble KO (B16, «enemigo primero»): el jefe cuenta (150 XP, puerta) y el viajero cae después", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const { contenedor, control } = montarEn(contexto);
+  const g = contexto.CENIZA_TEST;
+  for (const s of ["Z1.2", "Z1.3", "Z1.JEFE"]) g.entrarSala(s);
+  cerrarHistoria(contenedor);
+  const v = g.estado().jugador;
+  const jefe = g.enemigos().find((e) => e.tipo === "guardian-duna");
+  const xpAntes = g.estado().xp;
+  assert.equal(g.preparar({
+    jefeVida: 1,
+    vulnerable: true,
+    proyectil: { origen: "enemigo", tipo: "bola", x: v.x, y: v.y - 30, vx: 0, vy: 0, ancho: 14, alto: 14, dano: 9999, vida: 3 },
+  }), true);
+  g.preparar({ proyectil: { origen: "jugador", tipo: "flecha", x: jefe.x, y: jefe.y - 30, vx: 0, vy: 0, ancho: 20, alto: 3, dano: 50, vida: 3, arma: "arco" } });
+  g.avanzar(1 / 60);
+  let e = g.estado();
+  assert.deepEqual(plano(e.jefesVencidos), ["guardian-duna"], "la muerte del jefe se aplica antes que el daño");
+  assert.equal(e.xp, xpAntes + 150, "se cobran los 150 XP del jefe");
+  assert.equal(e.muerto, true, "el viajero cae después");
+  assert.equal(e.modo, "muerte");
+  g.avanzar(2);
+  e = g.estado();
+  assert.equal(e.dialogo.titulo, "Jefe · " + contexto.CenizaHistoria.nombres.jefes["guardian-duna"], "el cuadro de la caída del jefe sale al volver");
+  cerrarHistoria(contenedor);
+  e = g.estado();
+  assert.equal(e.sala, "Z1.1");
+  assert.deepEqual(plano(e.jefesVencidos), ["guardian-duna"], "el jefe sigue vencido tras la caída");
+  assert.equal(e.xp, xpAntes + 150);
+  control.destruir();
+});
+
+test("G4-11 (AV-02): el cofre de jefe con el jefe vivo no se abre, se ve sellado y la pista lo dice", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const { doc, contenedor, control } = montarEn(contexto);
+  const g = contexto.CENIZA_TEST;
+  for (const s of ["Z1.2", "Z1.3", "Z1.JEFE"]) g.entrarSala(s);
+  cerrarHistoria(contenedor);
+  g.colocar(780, 440);   // cofre de jefe de Z1.JEFE
+  g.avanzar(1 / 60);
+  assert.equal(porClase(contenedor, "av-solo-lector").textContent, "Sellado: vence al jefe");
+  doc.dispatch("keydown", { key: "e" });
+  g.avanzar(1 / 60);
+  assert.equal(g.estado().cofresAbiertos, 0, "con el jefe vivo no se abre");
+  assert.match(g.estado().aviso, /Vence al jefe/);
+  assert.notEqual(g.estado().modo, "cofre");
+  g.vencerJefe("guardian-duna");
+  cerrarHistoria(contenedor);
+  g.colocar(780, 440);
+  doc.dispatch("keydown", { key: "e" });
+  g.avanzar(1 / 60);
+  assert.equal(g.estado().cofresAbiertos, 1, "con el jefe vencido, sí");
+  control.destruir();
+});
+
+test("G4-13 (AV-05): E en la fogata consolida los núcleos de la sala y la recarga aparece en ella sin descansar", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const { doc, contenedor, control, registro } = montarEn(contexto, { historia: ["fogata:1"] });
+  const g = contexto.CENIZA_TEST;
+  g.colocar(330, 440);   // cofre de Z1.1: sus núcleos quedan sin consolidar
+  doc.dispatch("keydown", { key: "e" });
+  g.avanzar(1);
+  const sinConsolidar = g.estado().nucleosSala;
+  assert.ok(sinConsolidar > 0, "el cofre da núcleos de la sala");
+  g.colocar(96, 440);
+  doc.dispatch("keydown", { key: "e" });
+  g.avanzar(1 / 60);
+  assert.equal(g.estado().modo, "fogata");
+  assert.equal(g.estado().nucleosSala, 0, "E consolida los núcleos");
+  assert.equal(g.estado().nucleos, sinConsolidar);
+  pulsar(botonPorEtiqueta(contenedor, "Cerrar la fogata"));
+  const ultimo = plano(registro.guardados[registro.guardados.length - 1]);
+  assert.equal(ultimo.nucleos, sinConsolidar, "el guardado ya lleva los núcleos consolidados");
+  control.destruir();
+});
+
+test("G4-15 (B07): las ondas del martillo nacen a la altura del viajero y no bajan de su plataforma", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const { doc, control } = montarEn(contexto, { armas: ["hoja", "martillo"] });
+  const g = contexto.CENIZA_TEST;
+  doc.dispatch("keydown", { key: "3" });
+  g.colocar(330, 360);   // plataforma de x 180 a 340; el arenero del suelo patrulla a la derecha (x 450)
+  g.avanzar(2 / 60);
+  assert.equal(g.estado().arma, "martillo");
+  assert.equal(g.estado().jugador.y, 360);
+  const delSuelo = () => g.enemigos().find((e) => e.y === 440);
+  const vidaAntes = delSuelo().vida;
+  doc.dispatch("keydown", { key: "j" });
+  for (let i = 0; i < 90; i++) g.avanzar(1 / 60);
+  assert.ok(delSuelo(), "el enemigo del suelo sigue vivo");
+  assert.equal(delSuelo().vida, vidaAntes, "la onda no baja de la plataforma al suelo");
+  control.destruir();
+
+  // A su altura: sobre la plataforma alta (x 560 a 760, y 280), la onda alcanza al arenero de esa plataforma,
+  // fuera del radio del golpe (84 px). Con la onda en el suelo (antes) pasaba por debajo.
+  const ctx2 = cargar(CON_PRUEBA);
+  const m2 = montarEn(ctx2, { armas: ["hoja", "martillo"] });
+  const g2 = ctx2.CENIZA_TEST;
+  m2.doc.dispatch("keydown", { key: "3" });
+  g2.avanzar(0.6);
+  const arriba = () => g2.enemigos().find((e) => e.y === 280);
+  // Se espera a que el arenero patrulle hacia el extremo derecho y el viajero se pone en el izquierdo.
+  for (let i = 0; i < 600 && arriba().x < 700; i++) g2.avanzar(1 / 60);
+  const x = 565;
+  g2.colocar(x, 280);
+  g2.avanzar(2 / 60);
+  assert.ok(Math.abs(arriba().x - x) > 84 + 17, "fuera del radio del golpe de área");
+  const vida2 = arriba().vida;
+  m2.doc.dispatch("keydown", { key: "j" });
+  for (let i = 0; i < 30; i++) g2.avanzar(1 / 60);
+  assert.ok(!arriba() || arriba().vida < vida2, "la onda daña al enemigo de la misma plataforma");
+  m2.control.destruir();
+
+  // Solo sobre su superficie: desde la plataforma de Z1.JEFE (x 200 a 340, y 340), la onda acaba en el borde y no
+  // alcanza al Guardián de duna (130 px de alto, en el suelo en x 480), aunque a esa altura lo tocaría.
+  const ctx3 = cargar(CON_PRUEBA);
+  const m3 = montarEn(ctx3, { armas: ["hoja", "martillo"] });
+  const g3 = ctx3.CENIZA_TEST;
+  for (const sala of ["Z1.2", "Z1.3", "Z1.JEFE"]) g3.entrarSala(sala);
+  cerrarHistoria(m3.contenedor);
+  m3.doc.dispatch("keydown", { key: "3" });
+  g3.colocar(330, 340);
+  g3.avanzar(2 / 60);
+  const jefe = () => g3.enemigos().find((e) => e.tipo === "guardian-duna");
+  const vidaJefe = jefe().vida;
+  m3.doc.dispatch("keydown", { key: "j" });
+  for (let i = 0; i < 40; i++) g3.avanzar(1 / 60);
+  assert.equal(jefe().vida, vidaJefe, "la onda no sigue más allá del borde de la plataforma");
+  m3.control.destruir();
+});
+
+test("DEC-4: un golpe de martillo junto a un jefe hace golpe + una onda (34 + 12), no las dos ondas", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const { doc, contenedor, control } = montarEn(contexto, { armas: ["hoja", "martillo"] });
+  const g = contexto.CENIZA_TEST;
+  for (const s of ["Z1.2", "Z1.3", "Z1.JEFE"]) g.entrarSala(s);
+  cerrarHistoria(contenedor);
+  doc.dispatch("keydown", { key: "3" });
+  g.colocar(450, 440);   // pegado al Guardián de duna (x 480, 110 px de ancho): las dos ondas nacen sobre él
+  g.avanzar(2 / 60);
+  const vida = () => g.enemigos().find((e) => e.tipo === "guardian-duna").vida;
+  const antes = vida();
+  doc.dispatch("keydown", { key: "j" });
+  g.avanzar(0.3);
+  const D = contexto.CenizaDatos;
+  assert.equal(antes - vida(), D.danoPorGolpe("martillo", 0) + D.ARMAS.martillo.danoOnda, "golpe de área + una onda");
+  control.destruir();
+});
+
+test("G4-16 (B08): el salto del Forjador cae donde está el viajero, que lo recibe aunque esté en una plataforma", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const { contenedor, control } = montarEn(contexto, { vida: 100 });
+  const g = contexto.CENIZA_TEST;
+  for (const jefe of ["guardian-duna", "centinela-cristal"]) {
+    g.vencerJefe(jefe);
+    cerrarHistoria(contenedor);
+  }
+  for (const s of ["Z1.2", "Z1.3", "Z1.JEFE", "Z2.1", "Z2.2", "Z2.3", "Z2.JEFE", "Z3.1", "Z3.2", "Z3.3", "Z3.JEFE"]) {
+    assert.equal(g.entrarSala(s).ok, true, s);
+    if (dialogoAbierto(contenedor)) cerrarHistoria(contenedor);
+  }
+  const forjador = () => g.enemigos().find((e) => e.tipo === "forjador");
+  assert.equal(forjador().x, 480);
+  g.colocar(260, 330);   // plataforma de x 200 a 360, a 220 px del Forjador (fuera del radio de 150 del salto)
+  const vidaAntes = g.estado().vida;
+  const xs = new Set();
+  for (let i = 0; i < 8 * 60; i++) {
+    g.avanzar(1 / 60);
+    xs.add(Math.round(forjador().x));
+  }
+  assert.ok(xs.size > 1, "el Forjador se desplaza (antes siempre en x 480)");
+  assert.ok(Math.abs(forjador().x - 260) < 60, `cae junto al viajero (x ${forjador().x})`);
+  assert.ok(g.estado().vida < vidaAntes, "el salto alcanza al viajero en la plataforma");
+  control.destruir();
+});
+
+test("G4-17 (AV-11): la caída del martillo usa su arma aunque se pulse otra en el aire", () => {
+  // Caída sobre el Guardián de duna: el daño no cambia al pulsar 2 (arco en maestría 3) en el aire.
+  const caida = (cambiar) => {
+    const contexto = cargar(CON_PRUEBA);
+    const { doc, contenedor, control } = montarEn(contexto, { armas: ["hoja", "arco", "martillo"], usos: { arco: 90 } });
+    const g = contexto.CENIZA_TEST;
+    for (const s of ["Z1.2", "Z1.3", "Z1.JEFE"]) g.entrarSala(s);
+    cerrarHistoria(contenedor);
+    doc.dispatch("keydown", { key: "3" });
+    g.colocar(400, 440);
+    g.avanzar(2 / 60);
+    const vidaJefe = () => g.enemigos().find((e) => e.tipo === "guardian-duna").vida;
+    const antes = vidaJefe();
+    doc.dispatch("keydown", { key: "w" });
+    g.avanzar(15 / 60);
+    doc.dispatch("keydown", { key: "j" });
+    g.avanzar(1 / 60);   // empieza la caída
+    if (cambiar) doc.dispatch("keydown", { key: "2" });
+    const armas = [];
+    for (let i = 0; i < 40; i++) {
+      g.avanzar(1 / 60);
+      armas.push(g.estado().arma);
+    }
+    const r = { dano: antes - vidaJefe(), armaAlFinal: g.estado().arma, armas };
+    control.destruir();
+    return r;
+  };
+  const sin = caida(false);
+  const con = caida(true);
+  assert.ok(sin.dano > 0, "la caída golpea al jefe");
+  assert.equal(con.dano, sin.dano, `con el cambio en el aire el daño es el del martillo (${sin.dano}), no el del arco en maestría 3`);
+  assert.equal(con.armas[0], "martillo", "durante la caída no se cambia de arma");
+  assert.equal(con.armaAlFinal, "arco", "el cambio se aplica al aterrizar");
+
+  // La muerte por la caída cuenta para el martillo (ultimoGolpePor), no para el arma pulsada en el aire.
+  const contexto = cargar(CON_PRUEBA);
+  const { doc, control } = montarEn(contexto, { armas: ["hoja", "arco", "martillo"], usos: { arco: 90 } });
+  const g = contexto.CENIZA_TEST;
+  g.avanzar(0.6);
+  doc.dispatch("keydown", { key: "3" });
+  const arenero = g.enemigos().find((e) => e.y === 440);
+  g.colocar(arenero.x, 440);
+  g.avanzar(1 / 60);
+  doc.dispatch("keydown", { key: "w" });
+  g.avanzar(12 / 60);
+  doc.dispatch("keydown", { key: "j" });
+  g.avanzar(1 / 60);
+  doc.dispatch("keydown", { key: "2" });
+  g.avanzar(1);
+  const usos = plano(g.estado().usos);
+  assert.equal(usos.martillo, 1, "la muerte cuenta para el martillo");
+  assert.equal(usos.arco, 90, "y no para el arco");
+  control.destruir();
+});
+
+test("G4-18 (AV-14): al entrar en una sala hay 0,5 s de invulnerabilidad", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const { control } = montarEn(contexto);
+  const g = contexto.CENIZA_TEST;
+  g.avanzar(0.6);
+  // El arenero del suelo de Z1.1 se lleva junto a la puerta derecha (el viajero vuelve de Z1.2 en x 904).
+  const indice = g.enemigos().findIndex((e) => e.y === 440);
+  assert.equal(g.preparar({ enemigo: { indice, x: 904 } }), true);
+  g.entrarSala("Z1.2");
+  g.entrarSala("Z1.1");
+  assert.equal(g.estado().jugador.x, 904);
+  const vida = g.estado().vida;
+  assert.equal(g.estado().jugador.invulnerable, true);
+  g.avanzar(0.45);
+  assert.equal(g.estado().vida, vida, "0 de daño en los primeros 0,5 s");
+  g.avanzar(0.1);
+  assert.equal(g.estado().jugador.invulnerable, false, "la invulnerabilidad termina");
+  control.destruir();
+});
+
+test("G4-19 (AV-15): cada cofre tiene su tirada: el mismo botín en cualquier orden y tras recargar", () => {
+  // Orden 1: el cofre de Z1.1 primero.
+  const c1 = cargar(CON_PRUEBA);
+  const a = montarEn(c1);
+  a.doc.dispatch("keydown", { key: "e" });   // nada al alcance todavía
+  c1.CENIZA_TEST.colocar(330, 440);
+  a.doc.dispatch("keydown", { key: "e" });
+  c1.CENIZA_TEST.avanzar(1 / 60);
+  const primero = c1.CENIZA_TEST.estado().aviso;
+  assert.match(primero, /^Cofre: /);
+  a.control.destruir();
+  // Orden 2: antes el cofre de Z1.2; se recarga desde el guardado y después se abre el de Z1.1.
+  const c2 = cargar(CON_PRUEBA);
+  const b = montarEn(c2);
+  const g = c2.CENIZA_TEST;
+  g.entrarSala("Z1.2");
+  g.colocar(760, 440);
+  b.doc.dispatch("keydown", { key: "e" });
+  g.avanzar(1);
+  assert.equal(g.estado().cofresAbiertos, 1, "cofre de Z1.2 abierto");
+  g.entrarSala("Z1.1");
+  g.colocar(96, 440);
+  b.doc.dispatch("keydown", { key: "e" });   // E en la fogata: guarda con el cofre de Z1.2 abierto
+  g.avanzar(1 / 60);
+  if (dialogoAbierto(b.contenedor)) cerrarHistoria(b.contenedor);
+  pulsar(botonPorEtiqueta(b.contenedor, "Cerrar la fogata"));
+  const guardado = plano(b.registro.guardados[b.registro.guardados.length - 1]);
+  b.control.destruir();
+  const c3 = cargar(CON_PRUEBA);
+  const otra = montarCon(c3, guardado);
+  c3.CENIZA_TEST.avanzar(0.6);
+  c3.CENIZA_TEST.colocar(330, 440);
+  otra.doc.dispatch("keydown", { key: "e" });
+  c3.CENIZA_TEST.avanzar(1 / 60);
+  assert.equal(c3.CENIZA_TEST.estado().aviso, primero, "el cofre de Z1.1 da lo mismo abierto después y tras recargar");
+  otra.control.destruir();
+  // Orden 3: Z1.2 y luego Z1.1 en la misma sesión (sin recargar): mismo botín para Z1.1.
+  const c4 = cargar(CON_PRUEBA);
+  const d = montarEn(c4);
+  const g4 = c4.CENIZA_TEST;
+  g4.entrarSala("Z1.2");
+  g4.colocar(760, 440);
+  d.doc.dispatch("keydown", { key: "e" });
+  g4.avanzar(1);
+  g4.entrarSala("Z1.1");
+  g4.avanzar(0.6);
+  g4.colocar(330, 440);
+  d.doc.dispatch("keydown", { key: "e" });
+  g4.avanzar(1 / 60);
+  assert.equal(g4.estado().aviso, primero, "el orden de apertura dentro de la sesión no cambia el botín");
+  d.control.destruir();
+});
+
+test("G4-20 (B13): perder el foco en el cofre o en la caída pausa al volver a juego", () => {
+  const ventana = { oyentes: {}, addEventListener(t, fn) { (this.oyentes[t] = this.oyentes[t] || []).push(fn); }, removeEventListener() {} };
+  const blur = () => (ventana.oyentes.blur || []).forEach((fn) => fn({}));
+  const contexto = cargar(CON_PRUEBA);
+  const { doc, control } = montarEn(contexto, { ventana, historia: ["fogata:morir"] });
+  const g = contexto.CENIZA_TEST;
+  g.colocar(330, 440);
+  doc.dispatch("keydown", { key: "e" });
+  g.avanzar(1 / 60);
+  assert.equal(g.estado().modo, "cofre");
+  blur();
+  assert.equal(g.estado().modo, "cofre", "la animación del cofre sigue");
+  g.avanzar(1);
+  assert.equal(g.estado().modo, "pausa", "al terminar el cofre queda en pausa (antes seguía en juego)");
+  control.reanudar();
+  // Caída: muere con una vida y pierde el foco durante la pantalla de caída.
+  g.avanzar(0.6);
+  const ctx2 = cargar(CON_PRUEBA);
+  const ventana2 = { oyentes: {}, addEventListener(t, fn) { (this.oyentes[t] = this.oyentes[t] || []).push(fn); }, removeEventListener() {} };
+  const m = montarEn(ctx2, { ventana: ventana2, vida: 1, historia: ["fogata:morir"] });
+  const g2 = ctx2.CENIZA_TEST;
+  g2.avanzar(0.6);
+  g2.colocar(g2.enemigos().find((e) => e.y === 440).x, 440);
+  for (let i = 0; i < 60 && !g2.estado().muerto; i++) g2.avanzar(0.05);
+  assert.equal(g2.estado().modo, "muerte");
+  (ventana2.oyentes.blur || []).forEach((fn) => fn({}));
+  g2.avanzar(3);
+  assert.equal(g2.estado().modo, "pausa", "al volver a la fogata queda en pausa");
+  m.control.destruir();
+  control.destruir();
+});
+
+test("G4-21 (AV-01, B11): Q usa una curación y R una bomba que daña a un enemigo a 80 px", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const { doc, control } = montarEn(contexto, { vida: 50, consumibles: { curacion: 1, bomba: 1 } });
+  const g = contexto.CENIZA_TEST;
+  doc.dispatch("keydown", { key: "q" });
+  g.avanzar(1 / 60);
+  assert.equal(g.estado().vida, 90, "50 + 40 % de 100");
+  assert.equal(g.estado().consumibles.curacion, 0, "baja el contador");
+  doc.dispatch("keydown", { key: "q" });
+  g.avanzar(1 / 60);
+  assert.match(g.estado().aviso, /No te quedan curaciones/);
+  g.avanzar(0.6);
+  const arenero = g.enemigos().find((e) => e.y === 440);
+  const vivos = g.enemigos().length;
+  g.colocar(arenero.x - 80, 440);
+  g.avanzar(1 / 60);
+  doc.dispatch("keydown", { key: "r" });
+  g.avanzar(1 / 60);
+  assert.equal(g.estado().consumibles.bomba, 0);
+  assert.equal(g.enemigos().length, vivos - 1, "la bomba (60 de daño) vence al arenero a 80 px");
+  control.destruir();
+});
+
+test("física: el salto real del motor sube ≈ 116,7 px (saltoV 700; la réplica de mundo.test.mjs usa la misma física)", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const { doc, control } = montarEn(contexto);
+  const g = contexto.CENIZA_TEST;
+  g.matarEnemigosDeSala();
+  g.colocar(700, 440);
+  g.avanzar(2 / 60);
+  doc.dispatch("keydown", { key: "w" });
+  let min = 440;
+  for (let i = 0; i < 60; i++) {
+    g.avanzar(1 / 60);
+    min = Math.min(min, g.estado().jugador.y);
+  }
+  assert.ok(Math.abs(440 - min - 116.67) < 0.02, `altura ${440 - min}`);
+  control.destruir();
+});
+
+// ----------------------------------------------------------------- G5: interfaz, fogata, móvil y textos de la 2D
+
+// Contexto de dibujo espía: guarda cada relleno y trazo con su color y las órdenes del trazado en curso.
+function contextoEspia() {
+  const ops = [];
+  let trazado = [];
+  const ctx = {
+    fillStyle: "#000", strokeStyle: "#000", globalAlpha: 1, lineWidth: 1, font: "", textAlign: "left",
+    beginPath() { trazado = []; },
+    moveTo() { trazado.push("moveTo"); },
+    lineTo() { trazado.push("lineTo"); },
+    quadraticCurveTo() { trazado.push("quad"); },
+    arc() { trazado.push("arc"); },
+    ellipse() { trazado.push("ellipse"); },
+    closePath() {},
+    fill() { ops.push({ op: "fill", color: ctx.fillStyle, alpha: ctx.globalAlpha, trazado: trazado.slice() }); },
+    stroke() { ops.push({ op: "stroke", color: ctx.strokeStyle, alpha: ctx.globalAlpha, trazado: trazado.slice() }); },
+    fillRect(x, y, w, h) { ops.push({ op: "fillRect", color: ctx.fillStyle, x, y, w, h }); },
+    strokeRect() {},
+    fillText() {},
+    save() {}, restore() {}, translate() {}, rotate() {}, scale() {},
+  };
+  return { ctx, ops };
+}
+const COLORES_LLAMA = ["#fff0d0", "#e06b2d", "#b3262b"];
+const rellenosLlama = (ops) => ops.filter((o) => o.op === "fill" && o.trazado.includes("quad") && COLORES_LLAMA.includes(o.color));
+const chispas = (ops) => ops.filter((o) => o.op === "fill" && o.trazado.includes("arc") && o.color === "#ffcf8a");
+
+test("G5-01 (DEC-2): fogata encendida con leños, llama en 3 capas, chispas y brillo; apagada con brasas y humo, sin llama", () => {
+  const contexto = cargar(SIN_PRUEBA);
+  // Las chispas no usan Math.random (ni los generadores de la partida): una llamada lo rompería.
+  vm.runInContext("Math.random = () => { throw new Error('Math.random en el dibujo de la fogata'); };", contexto);
+  const UI = contexto.CenizaAventuraUI;
+  const f = { x: 96, y: 440 };
+  const encendida = contextoEspia();
+  UI.dibujarFogata(encendida.ctx, f, true, 3.2);
+  const llama = rellenosLlama(encendida.ops);
+  assert.ok(llama.length >= 3, `rellenos de llama: ${llama.length}`);
+  for (const c of COLORES_LLAMA) assert.ok(llama.some((o) => o.color === c), `capa ${c}`);
+  // Orden de las capas: puntas rojas, cuerpo naranja y núcleo claro encima.
+  const orden = llama.map((o) => o.color);
+  assert.ok(orden.lastIndexOf("#b3262b") < orden.indexOf("#e06b2d") && orden.indexOf("#e06b2d") < orden.indexOf("#fff0d0"));
+  assert.ok(chispas(encendida.ops).length >= 6, "6 a 10 chispas");
+  assert.ok(encendida.ops.some((o) => o.op === "fill" && o.trazado.includes("ellipse")), "brillo elíptico en el suelo");
+  assert.equal(encendida.ops.filter((o) => o.op === "fillRect" && o.color === "#5a3a26").length, 2, "dos leños cruzados");
+  assert.ok(encendida.ops.some((o) => o.op === "stroke" && o.color === "#2f1d12"), "los leños tienen veta");
+  // La llama se mueve con el tiempo; con el mismo tiempo, el dibujo es idéntico (semilla propia de la fogata).
+  const otraVez = contextoEspia();
+  UI.dibujarFogata(otraVez.ctx, f, true, 3.2);
+  assert.deepEqual(plano(otraVez.ops), plano(encendida.ops));
+  const despues = contextoEspia();
+  UI.dibujarFogata(despues.ctx, f, true, 3.45);
+  assert.notDeepEqual(plano(despues.ops), plano(encendida.ops), "la llama y las chispas se mueven");
+  // Apagada: sin llama ni chispas, con brasas (arcos) y un hilo de humo.
+  const apagada = contextoEspia();
+  UI.dibujarFogata(apagada.ctx, f, false, 3.2);
+  assert.equal(rellenosLlama(apagada.ops).length, 0, "apagada no tiene llama");
+  assert.equal(chispas(apagada.ops).length, 0);
+  assert.ok(apagada.ops.filter((o) => o.op === "fill" && o.trazado.includes("arc")).length >= 3, "brasas");
+  assert.ok(apagada.ops.some((o) => o.op === "stroke" && o.trazado.includes("quad") && o.color === "#b9b2a6"), "humo");
+  assert.equal(apagada.ops.filter((o) => o.op === "fillRect" && o.color === "#5a3a26").length, 2, "los leños siguen");
+});
+
+test("G6-08: con el tiempo congelado (cuadro de historia) el viajero invulnerable se dibuja; en juego, parpadea", () => {
+  const contexto = cargar(SIN_PRUEBA);
+  const UI = contexto.CenizaAventuraUI;
+  const v = { x: 120, y: 440, invT: 0.5, esquivaT: 0, dir: 1 };
+  const cuerpo = (ops) => ops.filter((o) => o.op === "fillRect" && o.w === UI.VIAJERO.ancho && o.h === UI.VIAJERO.alto);
+  // Tiempo 0 (el despertar): antes el parpadeo quedaba fijo en «oculto» durante todo el cuadro.
+  const congelado = contextoEspia();
+  UI.dibujarViajero(congelado.ctx, v, 0, false);
+  assert.equal(cuerpo(congelado.ops).length, 1, "con el reloj parado el viajero se ve");
+  const enJuego = contextoEspia();
+  UI.dibujarViajero(enJuego.ctx, v, 0, true);
+  assert.equal(cuerpo(enJuego.ops).length, 0, "en juego, a t = 0 toca la fase oculta del parpadeo");
+  const enJuego2 = contextoEspia();
+  UI.dibujarViajero(enJuego2.ctx, v, 0.05, true);
+  assert.equal(cuerpo(enJuego2.ops).length, 1, "y a t = 0,05 la visible");
+  // Al montar, el despertar se abre con la invulnerabilidad de entrada: la vista dice que no parpadee.
+  const c2 = cargar(CON_PRUEBA);
+  const { control } = montarEn(c2, { sinInicio: true });
+  assert.equal(c2.CENIZA_TEST.estado().modo, "historia");
+  control.destruir();
+});
+
+test("G5-05 (CTL-12): la 2D lee las teclas por posición (e.code): AZERTY salta con la Z y Mayús+1 cambia de arma", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const { doc, contenedor, control } = montarEn(contexto, { armas: ["hoja", "arco"] });
+  const g = contexto.CENIZA_TEST;
+  assert.match(porClase(contenedor, "av-leyenda-nota").textContent, /posición en un teclado QWERTY/,
+    "la leyenda de teclado avisa de que las teclas van por posición");
+  g.matarEnemigosDeSala();
+  g.colocar(700, 440);
+  g.avanzar(2 / 60);
+  // AZERTY: la tecla física de la W escribe «z».
+  doc.dispatch("keydown", { code: "KeyW", key: "z" });
+  g.avanzar(10 / 60);
+  assert.ok(g.estado().jugador.y < 440, "salta");
+  g.avanzar(1);
+  // «2» en AZERTY sin Mayús es «é»; con Mayús, «1» (Digit1).
+  doc.dispatch("keydown", { code: "Digit2", key: "é" });
+  g.avanzar(1 / 60);
+  assert.equal(g.estado().arma, "arco");
+  doc.dispatch("keydown", { code: "Digit1", key: "1", shiftKey: true });
+  g.avanzar(1 / 60);
+  assert.equal(g.estado().arma, "hoja", "Mayús+1 cambia a la hoja");
+  // KeyA mantenida mueve a la izquierda aunque escriba «q», y se suelta por su código.
+  const x0 = g.estado().jugador.x;
+  doc.dispatch("keydown", { code: "KeyA", key: "q" });
+  g.avanzar(0.3);
+  doc.dispatch("keyup", { code: "KeyA", key: "q" });
+  const x1 = g.estado().jugador.x;
+  assert.ok(x1 < x0 - 20, `se mueve a la izquierda (${x0} → ${x1})`);
+  g.avanzar(0.3);
+  assert.ok(Math.abs(g.estado().jugador.x - x1) < 1, "al soltar se para");
+  // La Q física (en AZERTY escribe «a») no mueve: es la curación, no la izquierda.
+  doc.dispatch("keydown", { code: "KeyQ", key: "a" });
+  g.avanzar(0.3);
+  assert.ok(Math.abs(g.estado().jugador.x - x1) < 1);
+  control.destruir();
+});
+
+test("G5-06 (DEC-11, FL-12, D17): la caída 3D se ve 4,5 s antes de volver a la fogata; la pausa ofrece volver a la 3D", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const f = con3DFalso(contexto);
+  const { contenedor, control } = montarEn(contexto, { historia: HISTORIA_3D });
+  const g = contexto.CENIZA_TEST;
+  const host3d = porClase(contenedor, "av-3d");
+  // Sin fase 3D pendiente, la pausa no ofrece el botón.
+  g.avanzar(1 / 60);
+  control.pausar();
+  assert.equal(botonPorEtiqueta(contenedor, "Volver a la fase 3D desde la pausa").style.display, "none");
+  control.reanudar();
+  g.vencerJefe("guardian-chatarra");
+  assert.equal(g.estado().modo, "tres_d");
+  f.op.onCaida({ resultado: "caida", tiempo: 20 });
+  assert.equal(g.estado().esperaFinal, 4.5);
+  g.avanzar(4.4);
+  assert.equal(g.estado().modo, "tres_d", "durante 4,4 s sigue la fase 3D (su panel «Has caído»)");
+  assert.equal(f.destruidos, 0, "el contenedor 3D sigue montado");
+  assert.equal(host3d.style.display, "block");
+  assert.equal(g.estado().muerto, false, "la muerte se aplica al volver");
+  g.avanzar(0.2);
+  assert.equal(g.estado().modo, "juego", "a 4,6 s se vuelve a la fogata");
+  assert.equal(f.destruidos, 1);
+  assert.equal(host3d.style.display, "none");
+  assert.equal(g.estado().sala, "Z1.1");
+  assert.match(g.estado().aviso, /«Volver a la fase 3D» está en la fogata y en la pausa/);
+  // La pausa ofrece volver a la fase 3D y la arranca en el punto de control.
+  control.pausar();
+  const boton3d = botonPorEtiqueta(contenedor, "Volver a la fase 3D desde la pausa");
+  assert.equal(boton3d.style.display, "inline-block");
+  pulsar(boton3d);
+  assert.equal(g.estado().modo, "tres_d");
+  assert.equal(f.op.sectorInicial, "S1");
+  control.destruir();
+});
+
+test("G5-06: sin bucle de pantalla también se cumple la espera con los fotogramas del bucle 2D (requestAnimationFrame)", () => {
+  const bucle = { pendiente: null };
+  const contexto = cargar(CON_PRUEBA, { bucle });
+  const f = con3DFalso(contexto);
+  const { control } = montarEn(contexto, { historia: HISTORIA_3D });
+  const g = contexto.CENIZA_TEST;
+  g.vencerJefe("guardian-chatarra");
+  f.op.onCaida({ resultado: "caida", tiempo: 5 });
+  // Fotogramas de pantalla de 1/60 s: 4,5 s son 270.
+  let t = 1000;
+  for (let i = 0; i < 268; i++) { t += 1000 / 60; bucle.pendiente(t); }
+  assert.equal(g.estado().modo, "tres_d");
+  for (let i = 0; i < 4; i++) { t += 1000 / 60; bucle.pendiente(t); }
+  assert.equal(g.estado().modo, "juego");
+  control.destruir();
+});
+
+test("G5-07 (DEC-6, P1-#14, FL-13): tras la victoria, resumen con tiempo, bajas, armas favoritas, XP y nivel; epílogo y título", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const f = con3DFalso(contexto);
+  const { doc, contenedor, control, registro } = montarEn(contexto, { historia: HISTORIA_3D, usos: { hoja: 12, arco: 3 } });
+  const g = contexto.CENIZA_TEST;
+  g.vencerJefe("guardian-chatarra");
+  // Un intento anterior (salida) con sus bajas: el resumen cuenta todos los intentos, no solo el último (G5-07).
+  f.op.onSalir({ resultado: "salida", sector: "S1", tiempo: 20, bajasPorArma: { rifle: 5, escopeta: 0, plasma: 20 } });
+  control.reanudar();
+  volverA3d(doc, contenedor, g);
+  f.sector = "COLOSO";
+  const guardados = registro.onGuardar;
+  f.op.onVictoria({ resultado: "victoria", tiempo: 300, enemigosDerrotados: 31, arma: "rifle", bajasPorArma: { rifle: 10, escopeta: 18, plasma: 2 } });
+  assert.equal(registro.onGuardar - guardados, 1, "la victoria se guarda ya, antes de la espera");
+  assert.equal(plano(registro.guardados[registro.guardados.length - 1]).faseActual, "victoria");
+  g.avanzar(4.6);
+  assert.equal(g.estado().modo, "historia", "el cuadro final");
+  cerrarHistoria(contenedor);
+  assert.equal(g.estado().modo, "victoria");
+  assert.equal(registro.onVictoria, 1);
+  const panel = porClase(contenedor, "av-panel av-resumen");
+  assert.equal(panel.style.display, "block", "el resumen se ve");
+  assert.equal(doc.activeElement, panel, "y recibe el foco");
+  const r = g.estado().resumen;
+  assert.equal(r.bajas2d, 15, "bajas de la aventura: las de usos");
+  assert.equal(r.bajas3d, 55, "bajas de todos los intentos 3D (25 + 30, sin el Coloso)");
+  assert.equal(r.arma2d, "Hoja");
+  assert.equal(r.arma3d, "Plasma", "la 3D con más bajas en todos los intentos (22 frente a 18 de la escopeta)");
+  assert.equal(r.jefes, 1, "solo se ha vencido al jefe X en esta prueba");
+  assert.ok(r.tiempo >= 300, "el tiempo jugado incluye el intento 3D");
+  const texto = panel.textContent;
+  for (const parte of ["Tiempo", "Bajas", "15 en la aventura y 1 jefe", "55 en la fase 3D (todos los intentos)", "Arma favorita", "Hoja en la aventura", "Plasma en la fase 3D", "Nivel " + g.estado().nivel, g.estado().xp + " XP"]) {
+    assert.ok(texto.includes(parte), `el resumen dice «${parte}»`);
+  }
+  assert.ok(porClase(contenedor, "av-resumen-registro"), "hueco para el enlace de registro de la página");
+  // Epílogo: la pregunta del final.
+  const epilogo = porClase(contenedor, "av-epilogo");
+  assert.equal(epilogo.style.display, "none");
+  pulsar(botonPorTexto(contenedor, "Epílogo"));
+  assert.equal(epilogo.style.display, "block");
+  assert.match(epilogo.textContent, /^¿Se apagó la forja/);
+  // Escape y P no pausan: llevan el foco a «Volver al título».
+  doc.dispatch("keydown", { key: "Escape", code: "Escape" });
+  assert.equal(g.estado().modo, "victoria");
+  assert.equal(doc.activeElement, botonPorTexto(contenedor, "Volver al título"));
+  doc.dispatch("keydown", { key: "p", code: "KeyP" });
+  assert.equal(g.estado().modo, "victoria");
+  assert.equal(registro.onSalir, 0);
+  pulsar(botonPorTexto(contenedor, "Volver al título"));
+  assert.equal(registro.onSalir, 1, "Volver al título cierra la aventura (la página vuelve al título)");
+  control.destruir();
+});
+
+test("G5-07 con el cuadro «final» ya visto (guardado de victoria antiguo): el modo es victoria y Escape lleva a «Volver al título»", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const f = con3DFalso(contexto);
+  const { doc, contenedor, control, registro } = montarEn(contexto, { historia: HISTORIA_3D.concat(["final", "3d:coloso:1"]) });
+  const g = contexto.CENIZA_TEST;
+  g.vencerJefe("guardian-chatarra");
+  cerrarHistoria(contenedor);
+  f.sector = "COLOSO";
+  f.op.onVictoria({ resultado: "victoria", tiempo: 300, enemigosDerrotados: 31, arma: "rifle", bajasPorArma: { rifle: 10 } });
+  g.avanzar(4.6);
+  assert.equal(dialogoAbierto(contenedor), false, "sin cuadro: «final» ya estaba visto");
+  const panel = porClase(contenedor, "av-panel av-resumen");
+  assert.equal(panel.style.display, "block", "el resumen se ve");
+  assert.equal(g.estado().modo, "victoria", "antes se quedaba en tres_d");
+  assert.equal(registro.onVictoria, 1);
+  assert.equal(porClase(contenedor, "av-3d").style.display, "none", "la fase 3D se cierra");
+  doc.dispatch("keydown", { key: "Escape", code: "Escape" });
+  assert.equal(doc.activeElement, botonPorTexto(contenedor, "Volver al título"), "Escape enfoca «Volver al título»");
+  control.destruir();
+});
+
+test("partida ganada reabierta (registro pendiente: recarga durante la caída del Coloso): cuadro final, resumen y onVictoria", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const N = contexto.CenizaAventuraNucleo;
+  const D = contexto.CenizaDatos;
+  let p = N.crearPartida({ personaje: D.personajePorDefecto(), semilla: 9 });
+  for (const k of ["inicio", "zona:1"].concat(HISTORIA_3D)) p = N.marcarHistoria(p, k);
+  p = N.marcarAyuda(p, "controles");
+  p = N.registrarJefeVencido(p, "guardian-chatarra").partida;
+  p = N.sumarBajas3d(p, { rifle: 4, escopeta: 9, plasma: 1 });
+  p = N.registrarVictoria(p).partida;
+  // Tal como la deja la página: serializada y leída de nuevo.
+  const leida = N.deserializar(N.serializar(p));
+  assert.equal(leida.ok, true, leida.error);
+  assert.equal(leida.partida.faseActual, "victoria");
+  const doc = new Documento();
+  const contenedor = doc.createElement("div");
+  const victorias = [];
+  const control = contexto.CenizaAventuraUI.montar({ contenedor, partida: leida.partida, onVictoria: (q) => victorias.push(q) });
+  const g = contexto.CENIZA_TEST;
+  assert.equal(g.estado().modo, "historia", "el cuadro «final» no se había visto");
+  cerrarHistoria(contenedor);
+  assert.equal(g.estado().modo, "victoria");
+  assert.equal(porClase(contenedor, "av-panel av-resumen").style.display, "block", "el resumen se ofrece");
+  assert.equal(victorias.length, 1, "onVictoria: la página ofrece el registro");
+  const r = g.estado().resumen;
+  assert.equal(r.bajas3d, 14, "las bajas 3D vienen del guardado (todos los intentos)");
+  assert.equal(r.arma3d, "Escopeta");
+  control.destruir();
+});
+
+test("paneles 2D: fogata, pausa y resumen se desplazan a la vista al abrirse; al cerrarse, la escena vuelve a su sitio", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const f = con3DFalso(contexto);
+  const { doc, contenedor, control } = montarEn(contexto, { historia: HISTORIA_3D });
+  const g = contexto.CENIZA_TEST;
+  const pausa = todos(contenedor, (n) => n.atributos["aria-label"] === "Pausa")[0];
+  const fogata = todos(contenedor, (n) => n.atributos["aria-label"] === "Fogata")[0];
+  const resumen = porClase(contenedor, "av-panel av-resumen");
+  const vistos = () => doc.vistos.map((v) => v.elemento);
+  contenedor.scrollTop = 7;
+  g.avanzar(1 / 60);
+  control.pausar();
+  assert.deepEqual(vistos(), [pausa], "la pausa se desplaza a la vista");
+  assert.equal(doc.vistos[0].opciones.block, "nearest");
+  control.pausar();   // ya abierta: no vuelve a desplazar
+  assert.equal(doc.vistos.length, 1);
+  contenedor.scrollTop = 250;
+  control.reanudar();
+  assert.equal(contenedor.scrollTop, 7, "al reanudar vuelve al desplazamiento previo");
+  doc.dispatch("keydown", { key: "e" });
+  g.avanzar(1 / 60);
+  assert.equal(g.estado().modo, "fogata");
+  assert.deepEqual(vistos(), [pausa, fogata], "la fogata se desplaza a la vista");
+  contenedor.scrollTop = 400;
+  doc.dispatch("keydown", { key: "Escape", code: "Escape" });
+  assert.equal(g.estado().modo, "juego");
+  assert.equal(contenedor.scrollTop, 7, "al cerrar la fogata vuelve al desplazamiento previo");
+  g.vencerJefe("guardian-chatarra");
+  cerrarHistoria(contenedor);
+  f.sector = "COLOSO";
+  f.op.onVictoria({ resultado: "victoria", tiempo: 30 });
+  g.avanzar(4.6);
+  cerrarHistoria(contenedor);
+  assert.equal(resumen.style.display, "block");
+  assert.deepEqual(vistos(), [pausa, fogata, resumen], "el resumen se desplaza a la vista");
+  control.destruir();
+});
+
+test("doble KO con el jefe X: tras la caída y sus cuadros se entra en la fase 3D (antes quedaba en 3D sin entrar ni avisar)", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const f = con3DFalso(contexto);
+  const { contenedor, control, registro } = montarEn(contexto);
+  const g = contexto.CENIZA_TEST;
+  for (const j of ["guardian-duna", "centinela-cristal", "forjador"]) {
+    g.vencerJefe(j);
+    cerrarHistoria(contenedor);
+  }
+  for (const s of ["Z1.2", "Z1.3", "Z1.JEFE", "Z2.1", "Z2.2", "Z2.3", "Z2.JEFE", "Z3.1", "Z3.2", "Z3.3", "Z3.JEFE", "Z4.1", "Z4.2", "Z4.3", "Z4.JEFE"]) {
+    assert.equal(g.entrarSala(s).ok, true, "entra en " + s);
+    cerrarHistoria(contenedor);
+  }
+  const v = g.estado().jugador;
+  const jefe = g.enemigos().find((e) => e.tipo === "guardian-chatarra");
+  assert.equal(g.preparar({
+    jefeVida: 1,
+    vulnerable: true,
+    proyectil: { origen: "enemigo", tipo: "bola", x: v.x, y: v.y - 30, vx: 0, vy: 0, ancho: 14, alto: 14, dano: 9999, vida: 3 },
+  }), true);
+  g.preparar({ proyectil: { origen: "jugador", tipo: "flecha", x: jefe.x, y: jefe.y - 30, vx: 0, vy: 0, ancho: 20, alto: 3, dano: 50, vida: 3, arma: "arco" } });
+  g.avanzar(1 / 60);
+  let e = g.estado();
+  assert.ok(e.jefesVencidos.includes("guardian-chatarra"));
+  assert.equal(e.modo, "muerte");
+  assert.equal(e.fase, "3d");
+  const fase3dAntes = registro.onFase3D;
+  g.avanzar(2);
+  cerrarHistoria(contenedor);
+  e = g.estado();
+  assert.equal(e.modo, "tres_d", "tras los cuadros arranca la fase 3D");
+  assert.equal(registro.onFase3D - fase3dAntes, 1);
+  assert.ok(f.op, "Ceniza3D arrancado");
+  control.destruir();
+});
+
+test("G5-08 (AV-06): al subir de nivel sale el aviso y el HUD muestra los puntos libres", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const N = contexto.CenizaAventuraNucleo;
+  const D = contexto.CenizaDatos;
+  const umbral = N.resumen(N.crearPartida({ personaje: D.personajePorDefecto(), semilla: 1 })).xpSiguiente;
+  const { doc, contenedor, control } = montarEn(contexto, { xp: umbral - 1 });
+  const g = contexto.CENIZA_TEST;
+  const hud = porClase(contenedor, "av-hud");
+  assert.ok(!hud.textContent.includes("puntos)"), "sin puntos libres no se dice nada");
+  const vivos = g.enemigos().length;
+  g.colocar(400, 440);
+  for (let i = 0; i < 12 && g.enemigos().length === vivos; i++) {
+    doc.dispatch("keydown", { key: "j" });
+    g.avanzar(0.3);
+    if (g.enemigos().length < vivos) break;
+  }
+  assert.equal(g.enemigos().length, vivos - 1);
+  assert.equal(g.estado().nivel, 2);
+  assert.equal(g.estado().aviso, "¡Nivel 2! +3 puntos: gástalos en una fogata.");
+  assert.ok(hud.textContent.includes("Nivel 2 (+3 puntos)"), hud.textContent);
+  control.destruir();
+});
+
+test("G5-09 (AV-01): el HUD cuenta curaciones y bombas; los botones táctiles Curar y Bomba hacen lo mismo que Q y R", () => {
+  const contexto = cargar(CON_PRUEBA, { tactil: true });
+  const { contenedor, control } = montarEn(contexto, { vida: 50, consumibles: { curacion: 2, bomba: 1 } });
+  const g = contexto.CENIZA_TEST;
+  const hud = porClase(contenedor, "av-hud");
+  g.avanzar(1 / 60);
+  assert.ok(hud.textContent.includes("Curaciones 2 · Bombas 1"), hud.textContent);
+  const curar = botonPorEtiqueta(contenedor, "Curar: usar una curación");
+  const bomba = botonPorEtiqueta(contenedor, "Bomba: lanzar una bomba");
+  assert.ok(curar && bomba, "botones táctiles de consumibles");
+  curar.oyentes.pointerdown.forEach((fn) => fn({}));
+  g.avanzar(1 / 60);
+  assert.equal(g.estado().vida, 90);
+  assert.ok(hud.textContent.includes("Curaciones 1 · Bombas 1"), "el contador sigue a la partida");
+  g.avanzar(0.6);
+  const arenero = g.enemigos().find((e) => e.y === 440);
+  const vivos = g.enemigos().length;
+  g.colocar(arenero.x - 80, 440);
+  g.avanzar(1 / 60);
+  bomba.oyentes.pointerdown.forEach((fn) => fn({}));
+  g.avanzar(1 / 60);
+  assert.equal(g.enemigos().length, vivos - 1, "la bomba táctil daña igual que R");
+  assert.ok(hud.textContent.includes("Curaciones 1 · Bombas 0"));
+  // Con teclado, el HUD dice la tecla de cada consumible.
+  control.destruir();
+  const contexto2 = cargar(CON_PRUEBA);
+  const m2 = montarEn(contexto2, { consumibles: { curacion: 1, bomba: 3 } });
+  assert.ok(porClase(m2.contenedor, "av-hud").textContent.includes("Curaciones (Q) 1 · Bombas (R) 3"));
+  m2.control.destruir();
 });

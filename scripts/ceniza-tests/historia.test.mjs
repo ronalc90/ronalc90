@@ -288,15 +288,16 @@ test("la zona 4 desbloquea la FASE 3D, el mismo nombre que usan la historia y el
 
 test("la línea final no empieza por el nombre del viajero, que puede ser el valor por defecto", () => {
   assert.ok(!HIST.final.victoria[1].startsWith("{nombre}"));
-  assert.match(H.texto("final.victoria.1"), /^Sobre el metal queda tu huella\. /);
+  assert.match(H.texto("final.victoria.1"), /^Sobre el metal queda tu huella, que no apaga la forja ni la alimenta\. /);
 });
 
 test("las frases con {nombre} se leen igual con el nombre por defecto y con uno escrito", () => {
-  // Sin artículo, «viajero» es predicado («Eres viajero») o va tras «nombre de»; nunca tras «figura de».
+  // Sin artículo, «viajero» es predicado («Eres viajero») o vocativo («guarda tu nombre, viajero»); nunca tras «figura de».
+  // El final tiene sujeto explícito y el nombre en vocativo (P1-#153, P1-#161): se lee bien con «viajero» y con «Ana».
   assert.match(H.texto("fogatas.3"), /Eres viajero\.$/);
   assert.match(H.texto("fogatas.3", { nombre: "Ana" }), /Eres Ana\.$/);
-  assert.match(H.texto("final.victoria.1"), /Ninguna pared guarda el nombre de viajero\.$/);
-  assert.match(H.texto("final.victoria.1", { nombre: "Ana" }), /Ninguna pared guarda el nombre de Ana\.$/);
+  assert.match(H.texto("final.victoria.1"), /Ninguna pared guarda tu nombre, viajero\.$/);
+  assert.match(H.texto("final.victoria.1", { nombre: "Ana" }), /Ninguna pared guarda tu nombre, Ana\.$/);
 });
 
 test("historia.js está integrado: docs/index.html lo carga y aventura-ui.js lo usa con texto()", () => {
