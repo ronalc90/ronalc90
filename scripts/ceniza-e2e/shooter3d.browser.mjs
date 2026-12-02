@@ -712,7 +712,8 @@ const INSTR_CONTEXTO = `(() => { window.__d = 0; window.__ctx = null;
     return c; }; })();`;
 async function lumaLienzo(navegador, pagina) {
   await pagina.evaluate(() => { const h = document.querySelector(".ceniza3d-hud"); if (h) h.style.display = "none"; });
-  const png = await pagina.locator(".ceniza3d-canvas").screenshot();
+  // Ronda 3 (b3): con la máquina cargada, la captura de SwiftShader puede pasar de los 30 s por defecto.
+  const png = await pagina.locator(".ceniza3d-canvas").screenshot({ timeout: 120000 });
   const aux = await navegador.newPage();
   try {
     await aux.setContent("<!doctype html><canvas id='k'></canvas>");
@@ -729,43 +730,90 @@ async function lumaLienzo(navegador, pagina) {
 async function comprobarPerdidaContexto(navegador, rutaPagina, errores) {
   for (const prueba of [true, false]) {
     const pagina = await navegador.newPage({ viewport: { width: 640, height: 360 } });
-    pagina.on("pageerror", (e) => errores.push("error de página: " + e.message));
-    pagina.on("request", (r) => peticiones.push(r.url()));
-    await pagina.route(/^https?:\/\//, (r) => { externas.push(r.request().url()); r.abort(); });
-    await pagina.addInitScript(INSTR_CONTEXTO);
-    await pagina.goto(pathToFileURL(rutaPagina).href + "?" + (prueba ? "prueba=1&" : "") + "sector=S1&semilla=7&calidad=alta");
-    await pagina.locator(".ceniza3d-boton").first().click();
-    if (prueba) {
-      await pagina.evaluate(() => globalThis.__juego.step(6));
-      await pagina.waitForFunction(() => { const cv = document.querySelector(".ceniza3d-canvas"); return cv.dataset.pintado && cv.dataset.pintado.split("|")[0] === globalThis.__juego.estado().tiempo.toFixed(5); }, null, { timeout: 30000 });
-    } else await pagina.waitForTimeout(600);
-    // Se pierde el contexto justo después de crear la valla de un pintado (queda pendiente).
-    await pagina.evaluate(() => {
-      const c = window.__ctx; window.__ext = c.getExtension("WEBGL_lose_context"); window.__conValla = 0;
-      const o = c.fenceSync; c.fenceSync = function () { const f = o.apply(this, arguments); c.fenceSync = o; window.__ext.loseContext(); window.__conValla = 1; return f; };
-    });
-    if (prueba) await pagina.evaluate(() => globalThis.__juego.step(6));
-    await pagina.waitForFunction(() => window.__conValla === 1 && window.__ctx.isContextLost(), null, { timeout: 15000 }).catch(() => null);
-    const conValla = await pagina.evaluate(() => window.__conValla);
-    await pagina.waitForTimeout(800);
-    await pagina.evaluate(() => window.__ext.restoreContext());
-    await pagina.waitForFunction(() => !window.__ctx.isContextLost(), null, { timeout: 15000 }).catch(() => null);
-    const d0 = await pagina.evaluate(() => window.__d), t0 = await pagina.evaluate(() => globalThis.__juego.estado().tiempo);
-    let pintaDeNuevo;
-    if (prueba) {
-      await pagina.evaluate(() => globalThis.__juego.step(30));
-      pintaDeNuevo = await pagina.waitForFunction(() => { const cv = document.querySelector(".ceniza3d-canvas"); return cv.dataset.pintado && cv.dataset.pintado.split("|")[0] === globalThis.__juego.estado().tiempo.toFixed(5); }, null, { timeout: 30000 }).then(() => true).catch(() => false);
-    } else {
-      await pagina.waitForTimeout(3000);
-      pintaDeNuevo = (await pagina.evaluate(() => window.__d)) > d0;
-    }
-    const t1 = await pagina.evaluate(() => globalThis.__juego.estado().tiempo), dibujos = (await pagina.evaluate(() => window.__d)) - d0;
-    const luma = await lumaLienzo(navegador, pagina);
-    registrar(conValla === 1 && pintaDeNuevo && luma > 12,
-      "17) Contexto WebGL perdido con un pintado de FOTO pendiente y recuperado (alta, " + (prueba ? "en prueba" : "fuera de prueba") + "): " +
-      (conValla === 1 ? "valla pendiente" : "SIN valla pendiente") + "; vuelve a pintar: " + (pintaDeNuevo ? "sí" : "no") + " (" + dibujos + " dibujos; tiempo " +
-      t0.toFixed(2) + " → " + t1.toFixed(2) + " s); luma media de la captura " + luma.toFixed(1) + " (> 12)");
-    await pagina.close();
+    try {
+      pagina.on("pageerror", (e) => errores.push("error de página: " + e.message));
+      pagina.on("request", (r) => peticiones.push(r.url()));
+      await pagina.route(/^https?:\/\//, (r) => { externas.push(r.request().url()); r.abort(); });
+      await pagina.addInitScript(INSTR_CONTEXTO);
+      await pagina.goto(pathToFileURL(rutaPagina).href + "?" + (prueba ? "prueba=1&" : "") + "sector=S1&semilla=7&calidad=alta");
+      await pagina.locator(".ceniza3d-boton").first().click();
+      if (prueba) {
+        await pagina.evaluate(() => globalThis.__juego.step(6));
+        await pagina.waitForFunction(() => { const cv = document.querySelector(".ceniza3d-canvas"); return cv.dataset.pintado && cv.dataset.pintado.split("|")[0] === globalThis.__juego.estado().tiempo.toFixed(5); }, null, { timeout: 30000 });
+      } else await pagina.waitForTimeout(600);
+      // Se pierde el contexto justo después de crear la valla de un pintado (queda pendiente).
+      await pagina.evaluate(() => {
+        const c = window.__ctx; window.__ext = c.getExtension("WEBGL_lose_context"); window.__conValla = 0;
+        const o = c.fenceSync; c.fenceSync = function () { const f = o.apply(this, arguments); c.fenceSync = o; window.__ext.loseContext(); window.__conValla = 1; return f; };
+      });
+      if (prueba) await pagina.evaluate(() => globalThis.__juego.step(6));
+      await pagina.waitForFunction(() => window.__conValla === 1 && window.__ctx.isContextLost(), null, { timeout: 15000 }).catch(() => null);
+      const conValla = await pagina.evaluate(() => window.__conValla);
+      await pagina.waitForTimeout(800);
+      await pagina.evaluate(() => window.__ext.restoreContext());
+      await pagina.waitForFunction(() => !window.__ctx.isContextLost(), null, { timeout: 15000 }).catch(() => null);
+      const d0 = await pagina.evaluate(() => window.__d), t0 = await pagina.evaluate(() => globalThis.__juego.estado().tiempo);
+      let pintaDeNuevo;
+      if (prueba) {
+        await pagina.evaluate(() => globalThis.__juego.step(30));
+        pintaDeNuevo = await pagina.waitForFunction(() => { const cv = document.querySelector(".ceniza3d-canvas"); return cv.dataset.pintado && cv.dataset.pintado.split("|")[0] === globalThis.__juego.estado().tiempo.toFixed(5); }, null, { timeout: 30000 }).then(() => true).catch(() => false);
+      } else {
+        await pagina.waitForTimeout(3000);
+        pintaDeNuevo = (await pagina.evaluate(() => window.__d)) > d0;
+      }
+      const t1 = await pagina.evaluate(() => globalThis.__juego.estado().tiempo), dibujos = (await pagina.evaluate(() => window.__d)) - d0;
+      const luma = await lumaLienzo(navegador, pagina);
+      registrar(conValla === 1 && pintaDeNuevo && luma > 12,
+        "17) Contexto WebGL perdido con un pintado de FOTO pendiente y recuperado (alta, " + (prueba ? "en prueba" : "fuera de prueba") + "): " +
+        (conValla === 1 ? "valla pendiente" : "SIN valla pendiente") + "; vuelve a pintar: " + (pintaDeNuevo ? "sí" : "no") + " (" + dibujos + " dibujos; tiempo " +
+        t0.toFixed(2) + " → " + t1.toFixed(2) + " s); luma media de la captura " + luma.toFixed(1) + " (> 12)");
+    } finally { await pagina.close(); }
+  }
+}
+
+// 17b) Ronda 3 (M1): en prueba, la imagen de FOTO tras perder y recuperar el contexto es la MISMA, píxel a píxel, que la
+// de antes de perderlo, con el mismo estado (S1 y la arena, donde está la sombra de post del Coloso). Criterio: 0
+// píxeles con |Δ| > 24 (suma de los tres canales).
+async function difPng(navegador, a, b) {
+  const aux = await navegador.newPage();
+  try {
+    await aux.setContent("<!doctype html><canvas></canvas>");
+    return await aux.evaluate(async ([x, y]) => {
+      const carga = async (b64) => { const im = new Image(); im.src = "data:image/png;base64," + b64; await im.decode(); const c = document.createElement("canvas"); c.width = im.width; c.height = im.height; const g = c.getContext("2d"); g.drawImage(im, 0, 0); return g.getImageData(0, 0, c.width, c.height).data; };
+      const A = await carga(x), B = await carga(y); let n = 0, mx = 0;
+      if (A.length !== B.length) return { n: -1, max: -1 };
+      for (let i = 0; i < A.length; i += 4) { const d = Math.abs(A[i] - B[i]) + Math.abs(A[i + 1] - B[i + 1]) + Math.abs(A[i + 2] - B[i + 2]); if (d > 24) n++; if (d > mx) mx = d; }
+      return { n, max: mx };
+    }, [a.toString("base64"), b.toString("base64")]);
+  } finally { await aux.close(); }
+}
+async function comprobarImagenTrasContexto(navegador, rutaPagina, errores) {
+  for (const sector of ["S1", "COLOSO"]) {
+    const pagina = await navegador.newPage({ viewport: { width: 640, height: 360 } });
+    try {
+      pagina.on("pageerror", (e) => errores.push("error de página: " + e.message));
+      pagina.on("request", (r) => peticiones.push(r.url()));
+      await pagina.route(/^https?:\/\//, (r) => { externas.push(r.request().url()); r.abort(); });
+      await pagina.addInitScript(INSTR_CONTEXTO);
+      await pagina.goto(pathToFileURL(rutaPagina).href + "?prueba=1&sector=" + sector + "&semilla=7&calidad=alta");
+      await pagina.locator(".ceniza3d-boton").first().click();
+      await pagina.evaluate(() => { const h = document.querySelector(".ceniza3d-hud"); if (h) h.style.display = "none"; globalThis.__juego.step(120); });
+      await pagina.waitForFunction(() => document.querySelector(".ceniza3d-canvas").dataset.activos === "listos", null, { timeout: 60000 }).catch(() => null);
+      const pintado = () => pagina.waitForFunction(() => { const cv = document.querySelector(".ceniza3d-canvas"); return cv.dataset.pintado && cv.dataset.pintado.split("|")[0] === globalThis.__juego.estado().tiempo.toFixed(5); }, null, { timeout: 60000 });
+      await pagina.evaluate(() => globalThis.__juego.step(1)); await pintado();
+      await pagina.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const antes = await pagina.locator(".ceniza3d-canvas").screenshot({ timeout: 120000 });
+      await pagina.evaluate(() => { delete document.querySelector(".ceniza3d-canvas").dataset.pintado; window.__ext = window.__ctx.getExtension("WEBGL_lose_context"); window.__ext.loseContext(); });
+      await pagina.waitForTimeout(600);
+      await pagina.evaluate(() => window.__ext.restoreContext());
+      await pagina.waitForFunction(() => !window.__ctx.isContextLost(), null, { timeout: 15000 });
+      await pintado();
+      await pagina.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const despues = await pagina.locator(".ceniza3d-canvas").screenshot({ timeout: 120000 });
+      const d = await difPng(navegador, antes, despues);
+      registrar(d.n === 0, "17b) " + sector + ", alta, en prueba: la imagen tras perder y recuperar el contexto es la de antes con el mismo estado (" +
+        d.n + " píxeles con |Δ| > 24, máximo " + d.max + ")");
+    } finally { await pagina.close(); }
   }
 }
 
@@ -821,6 +869,7 @@ async function main() {
       ["4) recorrido con el bot", () => comprobarRecorrido(navegador, ruta, errores)],
       ["7) determinismo", () => comprobarDeterminismo(navegador, ruta, errores)],
       ["17) pérdida de contexto", () => comprobarPerdidaContexto(navegador, ruta, errores)],
+      ["17b) imagen tras recuperar el contexto", () => comprobarImagenTrasContexto(navegador, ruta, errores)],
     ]) {
       try {
         await fn();

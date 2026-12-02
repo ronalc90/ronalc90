@@ -157,6 +157,7 @@
   const AVISO_XP_CAIDA_3D = "La XP del sector a medias se pierde: solo se conserva la de los sectores superados.";
   // Aviso fijo al reabrir una partida guardada en la fase 3D (autoguardado de DEC-8): aparece en 2D en la última
   // fogata y tiene que saber cómo volver. Se queda hasta el siguiente aviso o hasta entrar en la 3D.
+  const AVISO_DESCARGA_3D = "No se pudo descargar la fase 3D; pulsa «Volver a la fase 3D» para reintentar.";
   const AVISO_FASE_3D = "Tu partida sigue en la fase 3D: «Volver a la fase 3D» está en la fogata y en la pausa.";
   // Adjetivo de «bloqueada» por arma: concuerda con el nombre (Arco y Martillo masculinos, Hoja y Lanza femeninos).
   const BLOQUEADA = Object.freeze({ hoja: "bloqueada", arco: "bloqueado", martillo: "bloqueado", lanza: "bloqueada" });
@@ -2185,13 +2186,34 @@
           // puede cancelar con Esc o con «Volver» (ponerPausa). Cada espera lleva su número: una cancelada no arranca nada.
           const n = ++esperaCarga3d;
           if (typeof ui.cargando3d === "function") ui.cargando3d("Cargando la fase 3D…");
-          const seguir = () => {
+          // Ronda 3 (b11): el rótulo cuenta los segundos de espera (sin barra: la descarga no da progreso).
+          const t0 = Date.now();
+          const contar = () => {
+            if (n !== esperaCarga3d || modo !== "tres_d") return;
+            if (typeof ui.cargando3d === "function") ui.cargando3d("Cargando la fase 3D… " + Math.round((Date.now() - t0) / 1000) + " s");
+            const h = setTimeout(contar, 1000);
+            if (h && typeof h.unref === "function") h.unref();
+          };
+          const h0 = setTimeout(contar, 1000);
+          if (h0 && typeof h0.unref === "function") h0.unref();
+          const seguir = (ok) => {
             if (n !== esperaCarga3d || modo !== "tres_d") return;
             esperaCarga3d = 0;
             if (typeof ui.cargando3d === "function") ui.cargando3d(null);
+            if (ok === false && !globalThis.Ceniza3D) {
+              // Ronda 3 (b11): la descarga falló. Se vuelve a la pausa 2D con «Volver a la fase 3D» enfocado (reintenta)
+              // y un aviso que lo dice, en vez del «no está cargada en esta página» de una página sin fase 3D.
+              ui.escena3d(false);
+              modo = "pausa";
+              limpiarEntrada();
+              ui.pausa(true);
+              if (typeof ui.enfocar3dPausa === "function") ui.enfocar3dPausa();
+              mostrar(AVISO_DESCARGA_3D, true);
+              return;
+            }
             arrancar3D();
           };
-          espera.then(seguir, seguir);
+          espera.then(seguir, () => seguir(false));
           return;
         }
         modo = "juego";
@@ -2599,6 +2621,8 @@
         modo = "pausa";
         limpiarEntrada();
         ui.pausa(true);
+        // Ronda 3 (b11): el foco va a «Volver a la fase 3D» (antes se quedaba en <body>).
+        if (typeof ui.enfocar3dPausa === "function") ui.enfocar3dPausa();
         return;
       }
       if (!activa) pausaPendiente = false;
@@ -3250,6 +3274,10 @@
       host3d.style.display = activa ? "block" : "none";
     };
     ui.contenedor3d = () => host3d;
+    // Ronda 3 (b11): foco en «Volver a la fase 3D» de la pausa (tras cancelar o fallar la descarga de la fase 3D).
+    ui.enfocar3dPausa = () => {
+      if (panelPausa.style.display === "block" && boton3dPausa.style.display !== "none") boton3dPausa.focus();
+    };
     // Rótulo de carga de la fase 3D (ronda 2, M7) dentro de la capa 3D, con clases ya existentes y un botón «Volver».
     let rotulo3d = null;
     ui.cargando3d = (texto) => {
