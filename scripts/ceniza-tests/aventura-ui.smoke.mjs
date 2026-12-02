@@ -734,6 +734,32 @@ test("fogata: encender una fogata en otra zona guarda esa sala; el guardado al e
   control.destruir();
 });
 
+test("fogata: la pista de E dice «encender» en una fogata apagada y «descansar» en la ya encendida", () => {
+  const contexto = cargar(CON_PRUEBA);
+  const { doc, contenedor, control } = montarEn(contexto);
+  const g = contexto.CENIZA_TEST;
+  for (const s of ["Z1.2", "Z1.3", "Z1.JEFE"]) g.entrarSala(s);
+  cerrarHistoria(contenedor);
+  g.vencerJefe("guardian-duna");
+  cerrarHistoria(contenedor);
+  assert.equal(g.entrarSala("Z2.1").ok, true);
+  cerrarHistoria(contenedor);
+  g.matarEnemigosDeSala();
+  g.colocar(96, 440);
+  g.avanzar(1 / 60);
+  assert.equal(porClase(contenedor, "av-solo-lector").textContent, "E: encender fogata", "Z2.1 aún no encendida");
+  doc.dispatch("keydown", { key: "e" });
+  g.avanzar(1 / 60);
+  cerrarHistoria(contenedor);
+  assert.equal(g.estado().modo, "fogata");
+  doc.dispatch("keydown", { key: "Escape", code: "Escape" });
+  g.avanzar(1 / 60);
+  assert.equal(g.estado().modo, "juego");
+  g.avanzar(1 / 60);
+  assert.equal(porClase(contenedor, "av-solo-lector").textContent, "E: descansar", "Z2.1 ya encendida");
+  control.destruir();
+});
+
 // CA-03 con el juego real (docs 7.5). Cada fotograma se pulsa J y se avanza 1/60 s. Un ataque se reconoce
 // porque el cooldown del viajero (cooldownArma) salta hacia arriba: el valor tras un ataque es el nuevo cooldown.
 const FOTOGRAMAS_DE_PRUEBA = 600; // 10 s a 60 Hz

@@ -2458,7 +2458,8 @@
       const area = caja(v.x, v.y, VIAJERO.ancho + 12, VIAJERO.alto);
       const sala = escena.sala;
       if (sala.fogata && solapa(area, caja(sala.fogata.x, sala.fogata.y, 36, 48))) {
-        return { texto: "E: encender fogata", x: sala.fogata.x, y: sala.fogata.y - 60 };
+        const encendida = partida.ultimaFogata === sala.id;
+        return { texto: encendida ? "E: descansar" : "E: encender fogata", x: sala.fogata.x, y: sala.fogata.y - 60 };
       }
       for (let i = 0; i < sala.cofres.length; i++) {
         const c = sala.cofres[i];
