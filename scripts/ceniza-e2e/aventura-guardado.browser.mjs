@@ -71,6 +71,14 @@ async function lanzarNavegador(chromium) {
 }
 
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+// El enlace de registro entra en el resumen 0,9 s después de la victoria (avAlGanar, setTimeout). Con la CPU cargada
+// (CI) ese temporizador llega tarde: se espera a que aparezca, hasta 15 s, en vez de un tiempo fijo. Si no aparece,
+// la comprobación siguiente falla igual.
+const esperarRegistroEnResumen = (p) =>
+  p.waitForFunction(() => {
+    const reg = document.getElementById("reg");
+    return !!reg && reg.classList.contains("show") && !!reg.closest(".av-resumen-registro");
+  }, null, { timeout: 15000 }).catch(() => {});
 
 async function recorridoFinal3D(navegador, origen) {
   const contexto = await navegador.newContext({ viewport: { width: 1280, height: 720 } });
@@ -142,7 +150,7 @@ async function recorridoFinal3D(navegador, origen) {
     "la victoria se guarda al momento, antes de la espera, con el registro pendiente (fase " + guardada + ", marca " + marca + ")");
   await esperar(4800);
   await pasarHasta((m) => m === "victoria");
-  await esperar(1200);
+  await esperarRegistroEnResumen(p);
   const resumen = await p.evaluate(() => {
     const reg = document.getElementById("reg");
     const panel = document.querySelector(".av-resumen");
@@ -245,7 +253,7 @@ async function recorridoRecargas3D(navegador, origen) {
   await esperar(1000);
   await abrir();
   await pasarHasta((m) => m === "victoria");
-  await esperar(1200);
+  await esperarRegistroEnResumen(p);
   const b = await p.evaluate(() => {
     const reg = document.getElementById("reg");
     const panel = document.querySelector(".av-resumen");
