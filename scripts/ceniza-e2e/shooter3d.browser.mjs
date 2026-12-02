@@ -68,6 +68,7 @@ function escribirPagina(dir) {
     semilla: Number(q.get("semilla") || 7),
     // bonos=equipado: los del viajero equipado de la aventura (solo en el recorrido completo, ver comprobarRecorrido).
     bonos: q.get("bonos") === "equipado" ? { vida: 40, dano: 20 } : undefined,
+    calidad: q.get("calidad") || undefined,
     onVictoria: (r) => window.__eventos.victorias.push(r),
     onCaida: (r) => window.__eventos.caidas.push(r),
     onSalir: (r) => window.__eventos.salidas.push(r),
@@ -435,6 +436,8 @@ async function jugar(pagina) {
   let brazosPrev = 0, ventanaPrev = 0;
   let ultimoAvance = obs.e.tiempo;
   let motivo = null, pasos = 0;
+  // Fase 3: 1 s de juego después de entrar, se lee el giro de la visera (canvas.dataset.caraF3, solo en prueba).
+  const f3 = { desde: null, cara: null };
   while (!obs.e.terminado) {
     if (++pasos > MAX_PASOS) { motivo = "límite de pasos"; break; }
     if (obs.e.tiempo > LIMITE_TIEMPO) { motivo = "límite de tiempo de juego"; break; }
@@ -467,6 +470,10 @@ async function jugar(pagina) {
       }
       if (c.fase === 2 && c.ventana > 0 && ventanaPrev <= 0) tele.ventanas += 1;
       if (c.fase > tele.faseMax) tele.faseMax = c.fase;
+      if (c.fase === 3 && f3.desde === null) f3.desde = obs.e.tiempo;
+      if (f3.desde !== null && f3.cara === null && obs.e.tiempo >= f3.desde + 1) {
+        f3.cara = await pagina.evaluate(() => Number(document.querySelector(".ceniza3d-canvas").dataset.caraF3));
+      }
       if (c.fase === 2) brazosPrev = brazosVivos;
       ventanaPrev = c.ventana;
       poolPrev = obs.v.coloso.pool;
@@ -477,7 +484,7 @@ async function jugar(pagina) {
   for (const k of [...b.teclas]) await pagina.keyboard.up(k);
   b.teclas.clear();
   if (b.fuego) await pagina.mouse.up();
-  return { obs, hitos, pasos, motivo, tele, recentrados: b.recentrados || 0, motivoFin: motivo || (obs.e.terminado ? obs.e.resultado : null) };
+  return { obs, hitos, pasos, motivo, tele, f3, recentrados: b.recentrados || 0, motivoFin: motivo || (obs.e.terminado ? obs.e.resultado : null) };
 }
 
 function describirTelemetria(t) {
@@ -650,6 +657,7 @@ async function comprobarRecorrido(navegador, rutaPagina, errores) {
     // La comprobación 5 depende de esta: sin victoria no se llama onVictoria. Se reporta aquí y no como fallo aparte.
     registrar(false, "4d) Coloso final no derrotado (causa única de 4d y 5): " + donde);
   }
+  comprobarAperturaF3(r, "alta");
   // 5) onVictoria: una sola vez, con arma y segundos.
   const ev = await pagina.evaluate(() => globalThis.__eventos);
   if (victoria) {
@@ -666,9 +674,18 @@ async function comprobarRecorrido(navegador, rutaPagina, errores) {
   return r;
 }
 
-// Diagnóstico (no es una comprobación): Coloso final aislado, con todas las armas y su munición de partida.
+// 16) La revelación de la F3 (ronda 1 del arte, B1): 1 s de juego después de entrar en la fase 3, la visera del Coloso
+// ha girado (|rotación x| > 0,5 rad) y el núcleo queda a la vista. La paridad no lo ve: es solo visual.
+function comprobarAperturaF3(r, calidad) {
+  if (r.f3.desde === null) { info("16) F3 (" + calidad + ") no evaluada: el bot no llegó a la fase 3"); return; }
+  registrar(r.f3.cara !== null && Math.abs(r.f3.cara) > 0.5,
+    "16) F3 en " + calidad + ": 1 s después de entrar, la visera del Coloso se ha abierto (giro " + (r.f3.cara === null ? "?" : r.f3.cara.toFixed(2)) + " rad; > 0,5)");
+}
+
+// Diagnóstico: Coloso final aislado, con todas las armas y su munición de partida, en calidad baja (la alta la cubre
+// el recorrido). Solo cuenta como comprobación la apertura de la F3 (16).
 async function diagnosticoColoso(navegador, rutaPagina, errores) {
-  const pagina = await abrirJuego(navegador, rutaPagina, "prueba=1&sector=COLOSO&semilla=7", errores);
+  const pagina = await abrirJuego(navegador, rutaPagina, "prueba=1&sector=COLOSO&semilla=7&calidad=baja", errores);
   // Munición con D10: la reserva no se agota, así que solo se informa el cargador de cada arma (ARMAS exportado).
   const armas = await pagina.evaluate(() => globalThis.Ceniza3D.ARMAS);
   info("Munición (D10): cargador rifle " + armas.rifle.cargador + ", escopeta " + armas.escopeta.cargador + ", plasma " + armas.plasma.cargador +
@@ -681,6 +698,7 @@ async function diagnosticoColoso(navegador, rutaPagina, errores) {
     (v.coloso ? v.coloso.fase : "?") + "; PV restantes de la fase " + pool + "; vida " + r.obs.e.vida + "; munición del arma en mano " +
     JSON.stringify(r.obs.e.municion) + " (" + r.obs.e.arma + ")");
   info("Coloso aislado: " + describirTelemetria(r.tele));
+  comprobarAperturaF3(r, "baja");
   await pagina.close();
 }
 

@@ -2568,7 +2568,7 @@ function abrirAventura() {
       },
       // Al cruzar una puerta: si la sala nueva es de la zona 4, la fase 3D empieza a descargarse.
       onSala: (salaId) => { avPrecargarSiCorresponde(null, salaId); },
-      onFase3D: () => { cargarFase3D(); },
+      onFase3D: () => cargarFase3D(),   // la promesa: si aún carga al arrancar, la aventura espera (arte r1, M9)
       onVictoria: avAlGanar,
       onSalir: cerrarAventura,
     });

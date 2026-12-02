@@ -20,7 +20,7 @@
 //     onGuardar(partida),   // al encender una fogata (E), tras cada cambio de progreso, al vencer a un jefe, al
 //                           // entrar en la fase 3D y en cada sector 3D; siempre con sala = última fogata
 //     onSala(salaId),       // opcional: al cruzar una puerta, con la sala nueva (no guarda nada)
-//     onFase3D(partida),    // al entrar en la fase 3D, antes de arrancar Ceniza3D
+//     onFase3D(partida),    // al entrar en la fase 3D, antes de arrancar Ceniza3D (puede devolver la promesa de carga)
 //     onVictoria(partida),  // al derrotar al Coloso final
 //     onSalir(),            // al elegir Salir en el menú de pausa
 //   });
@@ -946,6 +946,7 @@
     const cache = new Map();     // salaId -> { enemigos, jefe }: enemigos vivos de salas visitadas
     let aviso = { texto: "", t: 0, error: false };
     let control3d = null;
+    let carga3d = null;          // promesa de descarga de la fase 3D (op.onFase3D), mientras sigue en curso
     let historia = null;         // diálogo abierto: { lineas, pos, volverA, alTerminar }
     let vigia3d = null;          // sector y fase del Coloso vistos en la fase 3D (vigilar3d)
     let leyenda = null;          // cuadro de controles abierto: { volverA, alTerminar } (modo "ayuda")
@@ -2164,7 +2165,8 @@
       const c = N.consolidarNucleos(partida);
       if (c.ok) partida = c.partida;
       guardarProgreso();
-      if (typeof op.onFase3D === "function") op.onFase3D(clonar(partida));
+      // onFase3D puede devolver la promesa de descarga de la fase 3D: si sigue en curso al arrancar, se espera (M9).
+      carga3d = typeof op.onFase3D === "function" ? op.onFase3D(clonar(partida)) : null;
       const claves = ["3d:entrada"];
       if (partida.sector3d !== "COLOSO") claves.push("3d:" + partida.sector3d);
       historiaPedir(claves, "tres_d", arrancar3D);
@@ -2173,6 +2175,20 @@
     function arrancar3D() {
       const C3 = globalThis.Ceniza3D;
       if (!C3 || typeof C3.start !== "function") {
+        // Con red lenta la descarga (con los activos CC0) aún no ha terminado: se avisa y se arranca al llegar, en vez de
+        // fallar con «no está cargada». Si la descarga falla, se cae al aviso de siempre.
+        if (carga3d && typeof carga3d.then === "function") {
+          const espera = carga3d;
+          carga3d = null;
+          mostrar("Cargando la fase 3D…", false, Infinity);
+          const seguir = () => {
+            if (modo !== "tres_d") return;
+            aviso = { texto: "", t: 0, error: false };
+            arrancar3D();
+          };
+          espera.then(seguir, seguir);
+          return;
+        }
         modo = "juego";
         ui.escena3d(false);
         mostrar("La fase 3D no está cargada en esta página.", true);
