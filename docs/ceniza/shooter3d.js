@@ -21,7 +21,9 @@
 //   opciones.calidad           "alta" (por defecto) o "baja": detalle del escenario (partículas, halos, luces
 //                              falsas y piezas de techo). Fuera del modo de prueba, si el fotograma tarda de mediana
 //                              más de 28 ms en dos ventanas de 4 s seguidas del mismo sector, el siguiente sector se
-//                              monta en "baja". Solo afecta al aspecto.
+//                              monta en "baja", y las partidas siguientes de la misma página que no pidan calidad
+//                              empiezan en "baja" (así un reintento del Coloso, el último sector, también baja).
+//                              Solo afecta al aspecto.
 //   opciones.prueba            true activa el modo de prueba, como ?prueba=1 en la URL. Solo entonces existen
 //                              control.step y control.vista, no se bloquea el puntero y el giro sigue el cursor.
 //   r (resumen) = { resultado, sector, tiempo, xp, enemigosDerrotados, arma, bajasPorArma }
@@ -1286,7 +1288,9 @@
       lejos.poner(tubo([[s * 0.5, 1.02, -0.35], [s * 0.72, 1.38, -0.15], [s * 0.76, 1.45, 0.3], [s * 0.6, 1.5, 0.45]], 0.07, 6, 4), mA, asiento);
     }
 
-    // Puertas: iris de latón con velo limpio (sin velo en baja) y costuras de pétalo solo fuera del ojo.
+    // Puertas: iris de latón con velo limpio (sin velo en baja) y costuras de pétalo solo fuera del ojo. Por detrás, el
+    // ojo lleva un dorso opaco de una cara (mira a −z): la puerta trasera cerrada se ve como un iris cerrado, no como un
+    // hueco, en alta y en baja; desde delante no se ve (se descarta la cara) y el velo queda como estaba.
     const puertas = [];
     const cx = 0, cy = 2.9, RX = 4.6, RY = 2.4, NA = 64, R0 = 1.0, GIRO = 0.5;
     // Del centro al contorno de la puerta (polígono convexo: paredes, suelo, techo y chaflanes): el primer lado que
@@ -1351,7 +1355,18 @@
         const v = m.malla(mats.velo); v.renderOrder = 5; v.add(malla); malla = v;
       }
       grupo.add(malla);
-      puertas.push({ z: z, malla: anclarPuerta(malla, z), cerrada: false });
+      anclarPuerta(malla, z);
+      const dorso = crearObra();   // después de anclar: una sola cara, ya en coordenadas de la puerta (z local 0)
+      dorso.poner(superficie(NA, 6, function (u, v, p) {
+        const a = u * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a), re = Math.min(bordeOjo(ca, sa), bordePuerta(ca, sa));
+        p.set(cx + ca * re * v, cy + sa * re * v, -0.03);
+      }, [0, 0, -1]), null, function (c, p) {
+        const ca = p.x - cx, sa = p.y - cy, r = Math.hypot(ca, sa), re = r > 1e-6 ? bordeOjo(ca / r, sa / r) : 1;
+        const f = (((Math.atan2(sa, ca) - GIRO * sat01(r / re)) / (Math.PI / 4)) % 1 + 1) % 1;   // pétalos que cierran el ojo
+        c.copy(latonIn).multiplyScalar(0.45 + 0.4 * f + 0.25 * sat01(r / re));
+      });
+      malla.add(dorso.malla(mats.arq));
+      puertas.push({ z: z, malla: malla, cerrada: false });
       marco(z, 0.6);
     }
     // Columnas (chocan con el viajero y paran balas: sitiosColumnasPasillo): fuste forrado de latón con zócalo oscuro,
@@ -1458,10 +1473,12 @@
         r = r1; t = t1;
       }
     }
-    // Pilones (torres de cable de acero, arista de óxido frío). En el radio jugable (r = 12) solo quedan muñones por debajo
-    // de la vista (0,55–0,9 m) con su tramo caído: nada del primer plano le gana en altura al Coloso. Junto a sus pies, dos
-    // rotos de 1,6–2,4 m dan la escala; los enteros (con travesaño, aisladores y cable) están fuera de la arena, a r 30 y
-    // a ≥ 0,6 rad del eje cámara–Coloso.
+    // Pilones (torres de cable de acero, arista de óxido frío). En el radio jugable (r = 12) están las 8 columnas con las
+    // que choca el viajero (sitiosColumnasArena, radio 1,1, sin altura: no se pueden saltar). Cada una es un pilón roto de
+    // 2,4–3 m, muy por encima del salto (1,05 m), con las patas abiertas hasta el círculo de choque y su tramo caído: se
+    // lee como obstáculo que hay que rodear. Es celosía (se ve a través), así que no promete cobertura: no paran balas.
+    // Sigue sin ganarle en altura al Coloso (≈ 10 m). Los enteros (con travesaño, aisladores y cable) están fuera de la
+    // arena, a r 30 y a ≥ 0,6 rad del eje cámara–Coloso.
     const hierro = pintarArista(0x2a201b, 0x6a4a3a, P.sol, 1.4), aislador = pintarArista(0x262c30, 0x7a8a8c, P.sol, 1.2);
     const eje = new THREE.Vector3(), arriba = new THREE.Vector3(0, 1, 0);
     const barra = function (m, a, b, r) {
@@ -1470,15 +1487,17 @@
       const local = new THREE.Matrix4().compose(va.add(vb).multiplyScalar(0.5), new THREE.Quaternion().setFromUnitVectors(arriba, eje), new THREE.Vector3(1, 1, 1));
       obra.poner(new THREE.CylinderGeometry(r, r, L, 3, 1, true), new THREE.Matrix4().multiplyMatrices(m, local), hierro);
     };
-    const pilon = function (x, y, z, H, roto, i) {
-      const inc = (roto ? 0.1 : 0.04) + rnd() * 0.1, dir = rnd() * Math.PI * 2;
+    // abre: media anchura de la base (0,45 por defecto; las columnas de la arena la abren hasta el círculo de choque y se
+    // inclinan menos). Mismas llamadas a rnd() en todos los casos: el decorado calibrado no se mueve.
+    const pilon = function (x, y, z, H, roto, i, abre) {
+      const P0 = abre || 0.45, inc = ((roto ? 0.1 : 0.04) + rnd() * 0.1) * (abre ? 0.35 : 1), dir = rnd() * Math.PI * 2;
       const m = matPieza(x, y - 0.3, z, Math.cos(dir) * inc, rnd() * 3, Math.sin(dir) * inc);
-      const ancho = (yy) => 0.45 - 0.3 * yy / 8, esquinas = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+      const ancho = (yy) => P0 - (P0 - 0.15) * yy / 8, esquinas = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
       esquinas.forEach(function (e, k) {
-        barra(m, [e[0] * 0.45, 0, e[1] * 0.45], [e[0] * ancho(H), H, e[1] * ancho(H)], 0.07);
+        barra(m, [e[0] * P0, 0, e[1] * P0], [e[0] * ancho(H), H, e[1] * ancho(H)], abre ? 0.09 : 0.07);
         if (roto && (alta || H > 1.2)) barra(m, [e[0] * ancho(H), H, e[1] * ancho(H)], [e[0] * (0.5 + 0.1 * ((i + k) % 3)), H + 0.12 + 0.16 * ((i * 3 + k) % 4), e[1] * 0.42], 0.05);   // astillas
       });
-      const niveles = roto ? (H > 1.2 ? [0.15, 0.7] : [0.45]) : alta ? [0.15, 0.5, 0.85] : [0.3, 0.8];
+      const niveles = roto ? (H > 2.2 ? [0.12, 0.42, 0.72] : H > 1.2 ? [0.15, 0.7] : [0.45]) : alta ? [0.15, 0.5, 0.85] : [0.3, 0.8];
       for (let f = 0; f < 4; f++) {
         const c0 = esquinas[f], c1 = esquinas[(f + 1) % 4];
         const punto = (c, t) => { const yy = H * t, w = ancho(yy); return [c[0] * w, yy, c[1] * w]; };
@@ -1501,10 +1520,10 @@
     };
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2 + Math.PI / 8, x = Math.cos(a) * 12, z = Math.sin(a) * 12;
-      pilon(x, 0, z, z < -8 ? 1.6 + rnd() * 0.8 : 0.55 + rnd() * 0.35, true, i);
+      pilon(x, 0, z, 2.4 + rnd() * 0.6, true, i, 0.74);   // una sola rnd() por pilón, como antes
     }
     // Basas de hormigón bajo los pilones del radio jugable: marcan el círculo con el que choca el viajero
-    // (sitiosColumnasArena, radio 1,1). Bajas y apagadas: se leen como fondo (no paran balas). Sin rnd().
+    // (sitiosColumnasArena, radio 1,1); las patas del pilón nacen en su borde. Sin rnd().
     const basa = pintarArista(0x2e2621, 0x6a5648, P.sol, 1.2);
     for (const c of sitiosColumnasArena()) obra.poner(new THREE.CylinderGeometry(1.0, 1.12, 0.3, alta ? 12 : 8), matPieza(c.x, 0.12, c.z), basa);
     for (const q of alta ? [-0.95, 0.95, 2.3, -2.25] : [-0.95, 0.95]) {   // ángulo desde −z
@@ -2092,6 +2111,10 @@
 
   // ---------------------------------------------------------------- partida
 
+  // Calidad automática entre partidas (D4, D16): true en cuanto una partida fuera del modo de prueba mide dos ventanas
+  // lentas seguidas. Vive en el módulo (no en start()) y no es una clave de Ceniza3D ni del control. Solo baja.
+  let fotogramaLentoVisto = false;
+
   function start(opciones) {
     if (!opciones || typeof opciones !== "object") throw new TypeError("Ceniza3D.start necesita un objeto de opciones");
     const contenedor = opciones.contenedor;
@@ -2105,7 +2128,7 @@
     const rng = crearRng(opciones.semilla);
     // Aleatoriedad del decorado: generador propio por sector (nunca rng()). Calidad: opción de entrada (D4).
     const semillaDecor = ((Number.isInteger(opciones.semilla) ? opciones.semilla : 0) ^ 0x9e37) >>> 0;
-    let calidad = opciones.calidad === "baja" ? "baja" : "alta";
+    let calidad = opciones.calidad === "baja" || (fotogramaLentoVisto && !prueba && opciones.calidad !== "alta") ? "baja" : "alta";
     const cbs = {
       onVictoria: opciones.onVictoria, onCaida: opciones.onCaida,
       onSalir: opciones.onSalir, onXP: opciones.onXP,
@@ -3726,7 +3749,10 @@
       v.cabeza.rotation.y += (giro - v.cabeza.rotation.y) * Math.min(1, dt * 3);
       // Anticipación del barrido (párpados entreabiertos 0,6 s antes): en F1 con c.ataque y en F2 con c.barrido.
       const avisaBarrido = (c.fase === 1 && c.intro <= 0 && c.ataque < 0.6) || (c.fase === 2 && c.barrido > 0 && c.barrido < 0.6);
-      const abrir = f3 ? 0 : c.ventana > 0 ? 1 : avisaBarrido ? 0.2 : 0;
+      // Ojo abierto = atacable (misma gramática que la F1): con la ventana y, en la F2, con los dos brazos rotos, que
+      // dejan ojo y cuerpo expuestos hasta el final de la fase (partesColoso).
+      const expuesto = c.fase === 2 && !c.brazos.some(function (b) { return b.vivo; });
+      const abrir = f3 ? 0 : (c.ventana > 0 || expuesto) ? 1 : avisaBarrido ? 0.2 : 0;
       v.k += (abrir - v.k) * Math.min(1, dt / 0.04); v.sup.rotation.x = -1.05 * v.k; v.inf.rotation.x = 1.05 * v.k;
       c.ojoMat.color.setScalar(0.5 + 0.5 * v.k); v.a3 += ((f3 ? 1 : 0) - v.a3) * Math.min(1, dt * 2.5);
       v.izq.rotation.y = -1.2 * v.a3; v.der.rotation.y = 1.2 * v.a3; v.cara.rotation.x = -1.15 * v.a3;
@@ -3855,12 +3881,15 @@
 
     // Calidad automática (D4): nunca en modo de prueba; solo baja, por tiempo de fotograma medido, y se aplica al
     // montar el siguiente sector, tras dos ventanas de 4 s seguidas con mediana > 28 ms. Intervalos > 200 ms no cuentan.
+    // El Coloso es el último sector y su intro (2 s) no da para medir: por eso se recuerda en el módulo
+    // (fotogramaLentoVisto) y el siguiente start() sin calidad pedida empieza en baja (p. ej. al reintentar tras caer).
     function medirFotograma(ahora, crudo) {
       if (prueba || calidad !== "alta" || !(crudo > 0 && crudo < 200)) return;
       fotogramas.push(crudo); if (ventanaT0 === null) ventanaT0 = ahora;
       if (ahora - ventanaT0 < 4000 || fotogramas.length < 30) return;
       const ms = fotogramas.slice().sort(function (a, b) { return a - b; });
       ventanasLentas = ms[ms.length >> 1] > 28 ? ventanasLentas + 1 : 0; fotogramas.length = 0; ventanaT0 = null;
+      if (ventanasLentas >= 2) fotogramaLentoVisto = true;
     }
 
     function revisarCalidad() {
@@ -3871,8 +3900,9 @@
       fotogramas.length = 0; ventanaT0 = null; ventanasLentas = 0;
     }
 
-    // Densidad del búfer: en alta, la de la pantalla hasta 2 (como 9eb8fd1: CTL-01, el búfer es el tamaño CSS por la
-    // densidad); en baja (pedida o automática), hasta 1,5, que en móvil ahorra casi la mitad del relleno.
+    // Densidad del búfer (D18, precisa D9): en alta, la de la pantalla hasta 2 (como 9eb8fd1: CTL-01, el búfer es el
+    // tamaño CSS por la densidad; con 1,5 falla pantallas.browser.mjs); en baja (pedida o automática), hasta 1,5, que en
+    // móvil ahorra casi la mitad del relleno.
     function densidadPixeles() {
       return Math.min(window.devicePixelRatio || 1, calidad === "baja" ? 1.5 : 2);
     }
@@ -4390,9 +4420,9 @@
     // ---------------------------------------------------------------- bucle, entrada y ciclo de vida
 
     // Piezas visuales de los enemigos (solo lee el estado): rotor del explorador y base fija de la torreta (D8); destello
-    // de la punta de los misiles a 8 Hz (reloj de simulación).
+    // de la punta de los misiles a 3 Hz (reloj de simulación; ≤ 3 Hz por fotosensibilidad, D11 y wow §2.6).
     function animarEnemigos(t) {
-      const encendido = Math.floor(t * 16) % 2 === 0;
+      const encendido = Math.floor(t * 6) % 2 === 0;
       for (const b of balas) if (b.guiado && b.malla.children[0]) b.malla.children[0].visible = encendido;
       for (const e of enemigos) {
         if (e.tipo === "asalto" || e.tipo === "elite") posarCuerpo(e);
@@ -4403,8 +4433,9 @@
 
     // Telégrafos del cuerpo a cuerpo (solo lee e.prep, e.cargaPrep, e.cargando y las posiciones): al preparar el golpe
     // (PREP_GOLPE s) el cuerpo se echa atrás y sube; al preparar la carga (PREP_CARGA s) el élite se agacha y se echa
-    // atrás; durante la carga se inclina hacia donde corre. Se pone en el cuerpo y el ojo (hijos 0 y 1, en el origen del
-    // grupo); el grupo, el escudo (lo gira la lógica) y los temporizadores no se tocan. Coste 0: también en baja.
+    // atrás; durante la carga se inclina hacia donde corre. Se pone en el cuerpo y el ojo (hijos 0 y 1) como desfase
+    // sobre su pose de reposo, guardada en userData.base la primera vez (wow §2.1: desfases, no posiciones); el grupo,
+    // el escudo (lo gira la lógica) y los temporizadores no se tocan. Coste 0: también en baja.
     function posarCuerpo(e) {
       const cuerpo = e.grupo.children[0], ojo = e.grupo.children[1];
       if (!cuerpo || !ojo) return;
@@ -4423,9 +4454,11 @@
         a = 0.32; ux = e.dirX; uz = e.dirZ;
       }
       for (const m of [cuerpo, ojo]) {
-        m.rotation.set(a * uz, 0, -a * ux);
-        m.position.y = alto;
-        m.scale.set(1, aplastar, 1);
+        let b = m.userData.base;
+        if (!b) b = m.userData.base = { rx: m.rotation.x, ry: m.rotation.y, rz: m.rotation.z, y: m.position.y, sx: m.scale.x, sy: m.scale.y, sz: m.scale.z };
+        m.rotation.set(b.rx + a * uz, b.ry, b.rz - a * ux);
+        m.position.y = b.y + alto;
+        m.scale.set(b.sx, b.sy * aplastar, b.sz);
       }
     }
 
