@@ -947,6 +947,7 @@
     let aviso = { texto: "", t: 0, error: false };
     let control3d = null;
     let carga3d = null;          // promesa de descarga de la fase 3D (op.onFase3D), mientras sigue en curso
+    let esperaCarga3d = 0;       // ronda 2 (M7): espera en curso de esa descarga (0 si no hay); Esc o «Volver» la cancelan
     let historia = null;         // diálogo abierto: { lineas, pos, volverA, alTerminar }
     let vigia3d = null;          // sector y fase del Coloso vistos en la fase 3D (vigilar3d)
     let leyenda = null;          // cuadro de controles abierto: { volverA, alTerminar } (modo "ayuda")
@@ -2180,10 +2181,14 @@
         if (carga3d && typeof carga3d.then === "function") {
           const espera = carga3d;
           carga3d = null;
-          mostrar("Cargando la fase 3D…", false, Infinity);
+          // Ronda 2 (M7): el rótulo va dentro de la capa 3D (que tapa el escenario 2D, donde no se veía) y la espera se
+          // puede cancelar con Esc o con «Volver» (ponerPausa). Cada espera lleva su número: una cancelada no arranca nada.
+          const n = ++esperaCarga3d;
+          if (typeof ui.cargando3d === "function") ui.cargando3d("Cargando la fase 3D…");
           const seguir = () => {
-            if (modo !== "tres_d") return;
-            aviso = { texto: "", t: 0, error: false };
+            if (n !== esperaCarga3d || modo !== "tres_d") return;
+            esperaCarga3d = 0;
+            if (typeof ui.cargando3d === "function") ui.cargando3d(null);
             arrancar3D();
           };
           espera.then(seguir, seguir);
@@ -2586,6 +2591,16 @@
     }
 
     function ponerPausa(activa) {
+      if (activa && modo === "tres_d" && esperaCarga3d && !control3d) {
+        // Ronda 2 (M7): se cancela la espera de la descarga de la fase 3D y se vuelve a la pausa 2D.
+        esperaCarga3d = 0;
+        if (typeof ui.cargando3d === "function") ui.cargando3d(null);
+        ui.escena3d(false);
+        modo = "pausa";
+        limpiarEntrada();
+        ui.pausa(true);
+        return;
+      }
       if (!activa) pausaPendiente = false;
       if (activa && modo === "juego") {
         modo = "pausa";
@@ -2756,6 +2771,7 @@
       fogata: () => {},
       pausa: () => {},
       escena3d: () => {},
+      cargando3d: () => {},
       contenedor3d: () => null,
       refrescarPanel: () => {},
       historia: () => {},
@@ -3234,6 +3250,22 @@
       host3d.style.display = activa ? "block" : "none";
     };
     ui.contenedor3d = () => host3d;
+    // Rótulo de carga de la fase 3D (ronda 2, M7) dentro de la capa 3D, con clases ya existentes y un botón «Volver».
+    let rotulo3d = null;
+    ui.cargando3d = (texto) => {
+      if (!texto) { if (rotulo3d && rotulo3d.parentNode) rotulo3d.parentNode.removeChild(rotulo3d); rotulo3d = null; return; }
+      if (!rotulo3d) {
+        rotulo3d = crearEl(doc, "div", "av-mensaje", "");
+        rotulo3d.setAttribute("role", "status");
+        rotulo3d.style.cssText = "position:absolute;left:0;right:0;top:42%;text-align:center;font:600 18px/1.5 system-ui,sans-serif;color:#f3e9d8";
+        const t = crearEl(doc, "div", null, texto); rotulo3d.appendChild(t);
+        const volver = crearEl(doc, "button", "av-boton", "Volver");
+        volver.style.marginTop = "12px";
+        volver.addEventListener("click", () => motor.ponerPausa(true));
+        rotulo3d.appendChild(volver);
+        host3d.appendChild(rotulo3d);
+      } else rotulo3d.firstChild.textContent = texto;
+    };
     ui.refrescarPanel = () => {
       if (personajeAbierto) abrirPersonaje();
     };
@@ -3276,6 +3308,7 @@
       const m = motor.modo();
       if (m === "fogata") motor.cerrarFogata();
       else if (m === "juego" || m === "pausa") motor.ponerPausa(m === "juego");
+      else if (m === "tres_d") motor.ponerPausa(true);   // solo cancela la espera de la descarga 3D (M7, ronda 2)
     }
 
     function esCampoDeTexto(e) {
