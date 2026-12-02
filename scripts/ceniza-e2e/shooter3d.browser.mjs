@@ -575,6 +575,19 @@ async function comprobarEstadoYGating(navegador, rutaPagina, errores) {
   await esperarFotogramas(prueba, 30);  // 30 fotogramas pintados: si el tiempo avanzara sin step(), ya lo habría hecho
   const tiempoPrueba = await prueba.evaluate(() => globalThis.__juego.estado().tiempo);
   registrar(tiempoPrueba === 0, "3) Modo de prueba: sin step() el tiempo no avanza (" + tiempoPrueba + " s)");
+  // start() seguido de destruir() sin esperar (con y sin prueba): no debe quedar ningún error asíncrono suelto
+  // (precompilación de programas). Un pageerror aquí cuenta como fallo al final, como en el resto de la prueba.
+  await prueba.evaluate(async () => {
+    for (let i = 0; i < 4; i++) {
+      const div = document.createElement("div");
+      div.style.cssText = "position:relative;width:320px;height:180px";
+      document.body.appendChild(div);
+      const j = Ceniza3D.start({ contenedor: div, sectorInicial: ["S1", "S2", "S3", "COLOSO"][i], semilla: 7, prueba: i % 2 === 0 });
+      j.destruir();
+      div.remove();
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  });
   await prueba.close();
 }
 
