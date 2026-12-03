@@ -3617,8 +3617,10 @@
   // Banderas (aY.w): 1 rebote · 2 sin niebla · 4 se aparta del Coloso (oscuro detrás del gigante, D7) · 8 rasante (lejos
   // del jugador y de la caja del Coloso) · 16 solo en F2 · 32 envoltura alrededor de la cámara · 64 rampa de chispa ·
   // 128 fase de Henyey-Greenstein hacia la clave · 256 centelleo especular (escarcha, tope 0,9) · 512 parpadeo de arco ·
-  // 1024 frente de ráfaga (spindrift de S1).
-  const FX_BANDERA = congelar({ rebote: 1, sinNiebla: 2, coloso: 4, rasante: 8, f2: 16, envolver: 32, rampa: 64, hg: 128, centelleo: 256, arco: 512, frente: 1024 });
+  // 1024 frente de ráfaga (spindrift de S1) · 2048 tamaño mínimo en pantalla (≈ 3 px) · 4096 se aparta de los enemigos
+  // vivos en pantalla (silueta D1) · 8192 techo: recortado por encima de y 1,2 m en el fragmento (humo bajo de S3).
+  const FX_BANDERA = congelar({ rebote: 1, sinNiebla: 2, coloso: 4, rasante: 8, f2: 16, envolver: 32, rampa: 64, hg: 128, centelleo: 256, arco: 512, frente: 1024,
+    minimo: 2048, enemigos: 4096, techo: 8192 });
   const FX_CAPACIDAD = congelar({ aditivo: 24576, humo: 4096 });
 
   function hash32(a, b, c, d, e) {
@@ -3656,14 +3658,14 @@
     "uniform float uT; uniform float uReducir; uniform vec3 uViento; uniform float uRafaga; uniform float uF2; uniform float uVortice; uniform vec2 uF2t;",
     "uniform vec3 uNucleo; uniform vec4 uHazA[8]; uniform vec4 uHazB[8]; uniform int uNHaces; uniform float uHazK;",
     "uniform vec2 uClaros[8]; uniform int uNClaros; uniform vec3 uJugador; uniform vec4 uColoso; uniform vec4 uColosoV; uniform vec2 uEnvoltura;",
-    "uniform vec3 uLuzDir; uniform float uHG; uniform vec2 uNiebla;",
+    "uniform vec3 uLuzDir; uniform float uHG; uniform vec2 uNiebla; uniform vec2 uInvRes; uniform vec4 uEnem[8]; uniform int uNEnem;",
     "attribute vec4 aP; attribute vec4 aV; attribute vec4 aW; attribute vec4 aF; attribute vec4 aS; attribute vec4 aC; attribute vec4 aX; attribute vec4 aY;",
-    "varying vec4 vCol; varying vec2 vUv; varying float vTipo; varying float vProf; varying float vSem; varying float vNiebla; varying float vGiro;",
+    "varying vec4 vCol; varying vec2 vUv; varying float vTipo; varying float vProf; varying float vSem; varying float vNiebla; varying float vGiro; varying float vY;",
     "float G(float t) { return 0.5 * t - 0.4775 * sin(1.0472 * t); }",   // ∫ de la ráfaga 0,5 − 0,5·cos(2πt/6)
     // Viento ×2,5 durante F2 (de uF2t.x a uF2t.y, rampas de 0,7 s): se integra en el tiempo, así que la partícula acelera
-    // sin saltos y la posición sigue siendo función de uT.
+    // sin saltos y la posición sigue siendo función de uT. Con reducción de movimiento, viento constante ×1 (wow §2.6).
     "float R(float x) { return x <= 0.0 ? 0.0 : x < 0.7 ? x * x / 1.4 : x - 0.35; }",
-    "float Fv(float t) { return t + 1.5 * (R(t - uF2t.x) - R(t - uF2t.y)); }",
+    "float Fv(float t) { return t + (uReducir > 0.5 ? 0.0 : 1.5) * (R(t - uF2t.x) - R(t - uF2t.y)); }",
     "vec3 posEn(float a, vec3 p0, vec3 v, vec3 r3, float modo) {",
     "  float vida = aV.w, fr = clamp(a / vida, 0.0, 1.0);",
     "  if (modo > 3.5 && modo < 4.5) {",   // remolino: hélice que sube
@@ -3672,9 +3674,12 @@
     "    return aP.xyz + vec3(cos(th) * rad, fr * aX.y, sin(th) * rad);",
     "  }",
     "  if (modo > 4.5 && modo < 5.5) {",   // vórtice de F3: espiral hacia el núcleo que muere a r ≥ 1,5 m
+    // Ronda 1 (ALTO 5): en el plano perpendicular al eje cámara–núcleo (se ve de frente, no de canto) y cónico: las
+    // brasas se adelantan hacia la cámara al acercarse, por delante del pecho. Nunca a menos de 1,5 m del eje.
     "    float w = uReducir > 0.5 ? 0.1 : aX.z;",
     "    float rad = mix(aX.x, 1.5, fr * fr), th = 6.2832 * r3.x + w * a * (1.0 + 2.0 * fr);",
-    "    return uNucleo + vec3(cos(th) * rad, (r3.y * 2.0 - 1.0) * aX.y * (1.0 - fr * 0.7), sin(th) * rad * 0.6 + 1.0);",
+    "    vec3 n = normalize(cameraPosition - uNucleo + vec3(1e-4, 0.0, 0.0)), e1 = normalize(cross(n, vec3(0.0, 1.0, 0.0)) + vec3(0.0, 0.0, 1e-4)), e2 = cross(e1, n);",
+    "    return uNucleo + n * (0.6 + 2.4 * fr + (r3.y * 2.0 - 1.0) * aX.y * 0.25) + e1 * cos(th) * rad + e2 * sin(th) * rad * 0.85;",
     "  }",
     "  if (modo > 5.5 && modo < 6.5) return p0;",
     "  float g = aF.x, dr = aF.y;",
@@ -3744,6 +3749,7 @@
     "    if (bit(fl, 128.0) > 0.5) { float ct = dot(uLuzDir, normalize(cameraPosition - p)), g2 = uHG * uHG; hg = clamp((1.0 - g2) / pow(1.0 + g2 - 2.0 * uHG * ct, 1.5), 0.2, 4.0); }",
     "    luz *= aY.y * uHazK;",
     "    col *= 1.0 + 3.0 * luz * hg; al *= mix(1.0, 1.5, clamp(luz, 0.0, 1.0));",
+    "    col = min(col, vec3(0.9));",   // ronda 1 (b6): copos y motas dentro de un haz ≤ 0,9 lineal (no florecen)
     "  }",
     "  if (aY.z > 0.0) { float f = 1.0; for (int i = 0; i < 8; i++) { if (i >= uNClaros) break; f *= smoothstep(0.6, 1.3, distance(p.xz, uClaros[i])); } al *= mix(1.0, f, aY.z); }",
     "  if (bit(fl, 8.0) > 0.5) { al *= smoothstep(6.0, 8.0, distance(p.xz, uJugador.xz)); if (uColoso.w > 0.0) al *= smoothstep(uColoso.z, uColoso.z + 2.0, distance(p.xz, uColoso.xy)); }",
@@ -3757,13 +3763,21 @@
     // Nada oscuro (ni claro) delante o detrás del Coloso en pantalla (D7): se apartan de su caja vista desde la cámara.
     "  if (bit(fl, 4.0) > 0.5 && uColosoV.w > 0.0 && uColosoV.z < 0.0) {",
     "    vec2 d = (mv.xy / dist - uColosoV.xy / -uColosoV.z) * vec2(1.0, 0.75); float r = uColosoV.w / -uColosoV.z;",
-    "    al *= smoothstep(0.9 * r, 1.4 * r, length(d));",
+    // Ronda 1 (b10): borde ancho y desigual (umbral por partícula), sin un hueco limpio con la silueta del gigante.
+    "    float hj = h11(sem * 5.71 + 0.3); al *= smoothstep((0.9 + 0.2 * hj) * r, (1.2 + 0.7 * hj) * r, length(d));",
     "  }",
+    // Ronda 1 (ALTO 5): tamaño mínimo en pantalla de ≈ 3 px (ceniza, brasas, vórtice), para que se lean a 10–25 m.
+    "  if (bit(fl, 2048.0) > 0.5) tam = max(tam, 6.0 * dist * uInvRes.y / projectionMatrix[1][1]);",
     "  tam = min(tam, 0.36 * dist / projectionMatrix[1][1]);",   // ≤ 18 % del alto de la pantalla (wow §2.7)
     "  al *= smoothstep(0.8, 2.5, dist);",   // cerca de la cámara se desvanece
-    "  vec2 q = position.xy; vec3 vp;",
+    "  if (tipo > 1.5 && tipo < 2.5) al *= smoothstep(2.0, 8.0, dist);",   // ronda 1 (b8): ninguna brasa a la altura de los ojos
+    // Ronda 1 (ALTO 3): el humo se aparta de los enemigos vivos en pantalla (silueta D1), contando el radio del sprite.
+    "  if (bit(fl, 4096.0) > 0.5) { vec2 pp = mv.xy / dist; float rs = 0.5 * tam / dist;",
+    "    for (int i = 0; i < 8; i++) { if (i >= uNEnem) break; vec4 e = viewMatrix * vec4(uEnem[i].xyz, 1.0); if (e.z > -0.5) continue;",
+    "      float re = uEnem[i].w / -e.z, de = length(pp - e.xy / -e.z) - rs; al *= smoothstep(1.0 * re, 2.2 * re, de); } }",
+    "  vec2 q = position.xy; vec3 vp; float wy = p.y;",
     "  if (tipo > 0.5 && tipo < 1.5 || tipo > 8.5) {",   // chispa o serpentina: cinta entre p(a) y p(a − τ)
-    "    vec3 pb = posEn(max(a - aX.w, 0.0), p0, v, r3, modo);",
+    "    vec3 pb = modo > 5.5 && modo < 6.5 ? p0 + aW.xyz : posEn(max(a - aX.w, 0.0), p0, v, r3, modo);",   // estático: trazo p0 → p0 + aW
     "    if (bit(fl, 32.0) > 0.5) pb += p - posEn(a, p0, v, r3, modo);",
     "    vec3 va = mv.xyz, vb = (modelViewMatrix * vec4(pb, 1.0)).xyz, eje = va - vb;",
     "    if (length(eje) < 1e-4) eje = vec3(0.0, 1e-3, 0.0);",
@@ -3776,7 +3790,10 @@
     "    vec2 qq = vec2(q.x * cos(giro) - q.y * sin(giro), q.x * sin(giro) + q.y * cos(giro));",
     "    if (tipo > 7.5) qq.y *= 0.3 + 0.7 * abs(cos(a * 0.63 + sem * 9.0));",   // papel: se ve de canto al girar
     "    vp = mv.xyz + vec3(qq * tam * 0.5, 0.0); vUv = q; vGiro = giro;",
+    "    wy = p.y + 0.5 * tam * (qq.x * viewMatrix[1][0] + qq.y * viewMatrix[1][1]);",   // y de mundo del vértice
     "  }",
+    // Altura de mundo del vértice (el techo del humo bajo se recorta en el fragmento); −100 si no lleva la bandera.
+    "  vY = bit(fl, 8192.0) > 0.5 ? wy : -100.0;",
     "  if (bit(fl, 256.0) > 0.5) {",   // centelleo de la escarcha: lóbulo especular con tope 0,9 lineal
     "    vec3 n = normalize(h31(sem * 5.3 + floor(uT * 0.7 + sem)) * 2.0 - 1.0); vec3 V = normalize(cameraPosition - p);",
     "    float sp = pow(max(dot(n, normalize(V + uLuzDir * -1.0)), 0.0), 30.0); col = min(col + vec3(0.9) * sp, vec3(0.9));",
@@ -3791,7 +3808,7 @@
     GLSL_FX_COMUN,
     "uniform sampler2D tRuido; uniform sampler2D tProf; uniform float uSuave; uniform vec2 uInvRes; uniform float uCerca; uniform float uLejos;",
     "uniform vec3 uNieblaCol; uniform vec3 uCieloCol; uniform vec3 uSueloCol; uniform vec3 uLuzV; uniform float uPremult;",
-    "varying vec4 vCol; varying vec2 vUv; varying float vTipo; varying float vProf; varying float vSem; varying float vNiebla; varying float vGiro;",
+    "varying vec4 vCol; varying vec2 vUv; varying float vTipo; varying float vProf; varying float vSem; varying float vNiebla; varying float vGiro; varying float vY;",
     "void main() {",
     "  float d = length(vUv), m = 1.0; vec3 col = vCol.rgb; int t = int(vTipo + 0.5);",
     "  if (t == 1 || t == 9) { m = exp(-vUv.x * vUv.x * 4.0) * smoothstep(0.0, 0.3, vUv.y) * mix(0.4, 1.0, vUv.y); if (t == 1) col *= 1.0 + exp(-vUv.x * vUv.x * 20.0); }",
@@ -3809,7 +3826,11 @@
     "      m = smoothstep(1.0, 0.25, d) * smoothstep(0.18, 0.72, n.r * 0.85 + (1.0 - d) * 0.55);",
     "      vec3 N = normalize(vec3(vUv * 0.7 + (n.gb - 0.5) * 1.6, sqrt(max(1.0 - d * d, 0.05))));",
     "      float l = 0.5 + 0.5 * dot(N, uLuzV), rim = pow(1.0 - N.z, 2.0) * max(0.0, -uLuzV.z);",
-    "      col *= mix(uSueloCol, uCieloCol, l) + uCieloCol * rim * 1.4;",
+    // Ronda 1 (M3): la cara en sombra va hacia la niebla, no hacia el suelo, y nunca baja de 0,9 de la niebla: el humo
+    // y el vapor no dejan manchas oscuras (suciedad en la lente) ni salen marrones.
+    "      col *= mix(mix(uSueloCol, uNieblaCol, 0.6), uCieloCol, l) + uCieloCol * rim * 1.4;",
+    "      col = max(col, uNieblaCol * 0.9);",
+    "      m *= 1.0 - smoothstep(0.6, 1.2, vY);",   // techo del humo bajo (vY = −100 si no lo lleva)
     "    }",
     "  }",
     "  float al = vCol.a * m;",
@@ -3851,13 +3872,20 @@
     "}",
     "void main() {",
     "  vec3 V = normalize(cameraPosition - vW); float fr = abs(dot(normalize(vN), V)), v = vH.x, a;",
-    "  if (vH.w < 0.5) a = pow(fr, 0.55) * exp(-vH.y * vH.y * 2.6) * smoothstep(0.0, 0.1, v) * pow(1.0 - v, 0.8);",   // hoja
+    "  if (vH.w < 0.5) a = pow(fr, 0.9) * exp(-vH.y * vH.y * 3.5) * smoothstep(0.0, 0.1, v) * pow(1.0 - v, 0.8);",   // hoja (ronda 1, M6: caída lateral)
     "  else a = pow(fr, 1.7) * smoothstep(0.0, 0.05, v) * (1.0 - 0.55 * v) * (1.0 - smoothstep(0.8, 1.0, v));",   // cono
     "  float t = uReducir > 0.5 ? 0.0 : uT;",
     "  float n = ruido3(vW * 0.55 + vec3(0.13, -0.17, 0.07) * t) * 0.65 + ruido3(vW * 1.7 - vec3(0.0, 0.3, 0.1) * t) * 0.35;",
-    "  a *= 0.45 + 0.9 * n;",
+    "  a *= max(0.0, 1.6 * n + 0.1);",   // ronda 1 (M6): ruido visible (0,1–1,7, media 0,9): no son tubos uniformes
     "  if (vH2.w > 0.0 && abs(vW.x) < 5.0) a *= smoothstep(vH2.w, vH2.w + 0.6, vW.y);",   // fuera de la altura de vuelo en el carril
-    "  a *= modulo(vH.z) * smoothstep(1.0, 6.0, vProf) * (1.0 - clamp((vProf - uNiebla.x) / (uNiebla.y - uNiebla.x), 0.0, 1.0));",
+    "  float fn = clamp((vProf - uNiebla.x) / (uNiebla.y - uNiebla.x), 0.0, 1.0);",
+    "  if (vH.z > 3.5 && vH.z < 4.5) fn = 1.0 - exp(-0.6 * fn * fn);",   // ronda 1 (ALTO 5): haces de S3 con niebla propia
+    // Ronda 1 (ALTO 1): el cono ancho del portal de S1 (mod 5) mide 30 m y la cámara entra en él al cruzar la segunda
+    // puerta: visto desde dentro encendía paredes y bóveda (+13 de luma frente a la tanda 1). Cerca (< 8 m) no existe
+    // y se enciende hasta 20 m: desde dentro solo queda el fondo, desde fuera el cono entero. Los conos de sodio de S2
+    // (mod 2) se apagan bajo la lámpara (< 2,5 m) y vuelven a 8 m: de cerca eran una cortina blanquecina en la mira.
+    "  float cerca = vH.z > 4.5 && vH.z < 5.5 ? smoothstep(8.0, 20.0, vProf) : vH.z > 1.5 && vH.z < 2.5 ? smoothstep(2.5, 8.0, vProf) : smoothstep(1.0, 6.0, vProf);",
+    "  a *= modulo(vH.z) * cerca * (1.0 - fn);",
     "  if (uSuave > 0.5) { float zs = profLineal(texture2D(tProf, gl_FragCoord.xy * uInvRes).r, uCerca, uLejos); a *= clamp((zs - vProf) / 1.2, 0.0, 1.0); }",
     "  gl_FragColor = vec4(vC * vH2.y * uK * a, 0.0);",
     "  #include <colorspace_fragment>",
@@ -3889,34 +3917,44 @@
     "void main() {",
     "  int tipo = int(vL.x + 0.5); float a = 0.0, r = length(vUv), t = uT;",
     "  if (tipo == 0) a = exp(-2.6 * r * r) * (1.0 - smoothstep(0.75, 1.0, r));",   // gaussiano sin borde (D7)
-    "  else if (tipo == 1) {",   // gobo del lucernario: franjas de luz de 0,4 m cada 4,4 m entre las correas, y nubes
-    "    float s = abs(fract((vW.z + vL2.z) / 4.4) - 0.5) * 4.4;",
-    "    a = smoothstep(1.0, 0.55, abs(vUv.x)) * smoothstep(1.0, 0.9, abs(vUv.y)) * mix(0.1, 1.0, 1.0 - smoothstep(0.14, 0.26, s));",
-    "    a *= 0.7 + 0.3 * smoothstep(0.25, 0.75, ruido2(vec2(t * 0.09 + vW.z * 0.035, 3.1)));",
+    "  else if (tipo == 1) {",   // gobo del lucernario: charco cálido con la sombra de las correas (0,4 m cada 4,4 m) y nubes
+    // Ronda 1 (M6): se lee como luz con sombras, no como cinta pintada: franjas OSCURAS de borde suave sobre un charco de
+    // borde gaussiano, sin final recto (el extremo se deshace con ruido).
+    "    float s = abs(fract((vW.z + vL2.z) / 4.4) - 0.5) * 4.4, nb = ruido2(vW.xz * 0.45);",
+    "    float borde = exp(-vUv.x * vUv.x * 2.2) * (1.0 - smoothstep(0.55 + 0.3 * nb, 1.0, abs(vUv.y)));",
+    "    a = borde * (1.0 - 0.85 * smoothstep(1.7, 2.1, s));",
+    "    a *= 0.6 + 0.4 * smoothstep(0.25, 0.75, ruido2(vec2(t * 0.09 + vW.z * 0.035, 3.1)));",
     "  } else if (tipo == 2) {",   // camino de luz de S3: más claro hacia la ventana y en rasante (Fresnel)
     "    vec3 V = normalize(cameraPosition - vW); float f = pow(1.0 - abs(V.y), 2.0);",
     "    a = exp(-vUv.x * vUv.x * 3.2) * smoothstep(1.0, 0.85, abs(vUv.y)) * mix(1.0, 0.45, vUv.y * 0.5 + 0.5) * (0.35 + 0.9 * f);",
     "    a *= 0.85 + 0.15 * ruido2(vW.xz * 1.3);",
     "  } else if (tipo == 3) {",   // cortina de ceniza (vertical): ruido que se desplaza en +x
     "    float n = ruido2(vec2(vUv.x * 5.0 - (uReducir > 0.5 ? 0.0 : t * 0.4 / 14.0), vUv.y * 2.2)) * 0.6 + ruido2(vec2(vUv.x * 13.0 - (uReducir > 0.5 ? 0.0 : t * 0.4 / 5.0), vUv.y * 6.0)) * 0.4;",
-    "    a = mix(0.18, 0.10, vUv.y * 0.5 + 0.5) * smoothstep(1.0, 0.6, abs(vUv.x)) * smoothstep(-1.0, -0.6, vUv.y) * smoothstep(1.0, 0.3, vUv.y) * (0.35 + 1.2 * n);",
+    // Ronda 1 (ALTO 5, T2.7): más densa abajo y más clara (perspectiva aérea): las agujas lejanas suben de luma.
+    "    a = mix(0.34, 0.14, vUv.y * 0.5 + 0.5) * smoothstep(1.0, 0.6, abs(vUv.x)) * smoothstep(-1.0, -0.75, vUv.y) * smoothstep(1.0, 0.3, vUv.y) * (0.45 + 1.0 * n);",
     "  } else if (tipo == 4) {",   // lámina de polvo rasante (horizontal)
     "    float n = ruido2(vec2(vW.x * 0.12 - (uReducir > 0.5 ? 0.0 : t * 0.05), vW.z * 0.2)) * 0.7 + ruido2(vW.xz * 0.6) * 0.3;",
     "    a = 0.10 * smoothstep(1.0, 0.5, abs(vUv.x)) * smoothstep(1.0, 0.5, abs(vUv.y)) * (0.3 + 1.3 * n);",
     "    a *= smoothstep(6.0, 9.0, distance(vW.xz, uJugador.xz)); if (uColoso.w > 0.0) a *= smoothstep(uColoso.z + 2.0, uColoso.z + 5.0, distance(vW.xz, uColoso.xy));",
-    "  } else if (tipo == 5) {",   // umbral oro de la puerta abierta (≤ 0,85: no florece)
-    "    float e = t - vL2.w; a = smoothstep(0.0, 0.6, e) * smoothstep(1.0, 0.75, abs(vUv.x)) * smoothstep(1.0, -0.9, vUv.y) * smoothstep(-1.0, -0.92, vUv.y);",
+    "  } else if (tipo == 5) {",   // umbral oro de la puerta abierta: jambas y franja del suelo, en mezcla normal (≤ 0,85)
+    // Ronda 1 (ALTO 1): ya no es una lámina que cierra el hueco; de cerca (< 3 m) no existe y de frente se atenúa.
+    "    float e = t - vL2.w;",
+    "    a = smoothstep(0.0, 0.6, e) * (1.0 - smoothstep(0.35, 1.0, abs(vUv.x))) * (1.0 - smoothstep(0.55, 1.0, abs(vUv.y))) * smoothstep(3.0, 8.0, vProf);",
     "  } else if (tipo == 6) {",   // grietas de la membrana de S1 que crecen en 0,3 s
     "    float e = clamp((t - vL2.w) / 0.3, 0.0, 1.0); vec2 q = vUv * vec2(7.5, 4.0) + vec2(0.0, 0.0); vec2 c = floor(q * 1.4), f = fract(q * 1.4); float m1 = 9.0, m2 = 9.0;",
     "    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 o = vec2(float(i), float(j)); vec2 h = vec2(hv3(vec3(c + o, 1.3)), hv3(vec3(c + o, 7.1))); float dd = length(o + h - f); if (dd < m1) { m2 = m1; m1 = dd; } else if (dd < m2) m2 = dd; }",
     "    a = (1.0 - smoothstep(0.02, 0.07, m2 - m1)) * step(r, e * 1.6) * smoothstep(1.0, 0.92, r);",
+    // Ronda 1 (b3): recortadas con la silueta del arco de S1 (H 3,2 + B 5 · √(1 − (x/7,5)²)) y sobre el suelo.
+    "    a *= step(vW.y, 3.2 + 5.0 * sqrt(max(0.0, 1.0 - vW.x * vW.x / 56.25))) * step(0.0, vW.y) * step(abs(vW.x), 7.4);",
     "  } else if (tipo == 7) {",   // charco de luz de la soldadura: solo durante la ráfaga
-    "    a = exp(-2.6 * r * r) * (1.0 - smoothstep(0.75, 1.0, r)) * (mod(t + vL2.x, 1.7) < 0.6 ? 1.0 : 0.0) * (uReducir > 0.5 ? 0.8 : 0.75 + 0.25 * sin(t * 50.0));",
+    // Ronda 1 (ALTO 4): luz fija durante la ráfaga, con rampas de 0,12 s (sin seno a 8 Hz ni escalón: WCAG 2.3.1).
+    "    float x = mod(t + vL2.x, 1.7); a = exp(-2.6 * r * r) * (1.0 - smoothstep(0.75, 1.0, r)) * smoothstep(0.0, 0.12, x) * (1.0 - smoothstep(0.48, 0.6, x)) * 0.8;",
     "  }",
     "  if (vL.z > 0.5 && vL.z < 1.5) a *= 0.85 + 0.15 * (0.5 + 0.5 * sin(6.2832 * 0.1 * t));",
     "  if (vL.z > 3.5 && vL.z < 4.5) a *= 0.9 + 0.1 * sin(6.2832 * 0.07 * t);",
     "  a *= vL.y * smoothstep(0.4, 2.0, vProf);",
     "  float f = vL.w > 0.5 ? 0.0 : clamp((vProf - uNiebla.x) / (uNiebla.y - uNiebla.x), 0.0, 1.0);",
+    "  if (tipo == 2) f = 1.0 - exp(-0.6 * f * f);",   // ronda 1 (ALTO 5): el camino de S3 con su propia niebla, más suave
     "  if (a < 0.001) discard;",
     "  if (uPremult > 0.5) { vec3 c = mix(vC, uNieblaCol, f * 0.7); gl_FragColor = vec4(c * a, a); }",
     "  else gl_FragColor = vec4(vC * a * (1.0 - f) * (tipo == 5 || tipo == 6 ? 1.0 : uK), 0.0);",   // el umbral oro no se escala (≤ 0,9)
@@ -3948,20 +3986,25 @@
       uSueloCol: { value: new THREE.Color(0.3, 0.3, 0.3) }, uLuzV: { value: new THREE.Vector3(0, 1, 0) },
       uAgita: { value: Array.from({ length: 4 }, function () { return new THREE.Vector4(0, 0, -99, 0); }) },
       uK: { value: 1 },
+      uEnem: { value: Array.from({ length: 8 }, function () { return new THREE.Vector4(); }) }, uNEnem: { value: 0 },
     };
     const conUniformes = function (extra) { return Object.assign({}, U, extra); };
     // Suma × alfa de destino: nada se suma sobre los cuerpos (alfa 0 en FOTO: siluetas, D1); el alfa (permiso de bloom)
     // se conserva. La capa premultiplicada (humo, ceniza oscura, cortinas) tampoco toca el alfa.
     const BLEND_SUMA = { blending: THREE.CustomBlending, blendSrc: THREE.DstAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor };
     const BLEND_CAPA = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor };
-    const material = function (vs, fs, premult, extra) {
+    // Ronda 1 (ALTO 5): suma libre, solo para el vórtice de F3, que debe pasar por delante del pecho del Coloso (alfa 0);
+    // conserva el alfa de destino (permiso de bloom). El punto débil queda libre: las brasas mueren a r ≥ 1,5 m.
+    const BLEND_LIBRE = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor };
+    const material = function (vs, fs, premult, extra, mezcla) {
       const m = new THREE.ShaderMaterial(Object.assign({
         uniforms: conUniformes({ uPremult: { value: premult ? 1 : 0 } }), vertexShader: vs, fragmentShader: fs,
         transparent: true, depthWrite: false, depthTest: true, fog: false, toneMapped: false,
-      }, premult ? BLEND_CAPA : BLEND_SUMA, extra || {}));
+      }, mezcla || (premult ? BLEND_CAPA : BLEND_SUMA), extra || {}));
       recursos.push(m); return m;
     };
     const matSuma = material(VS_PARTICULA, FS_PARTICULA, false), matCapa = material(VS_PARTICULA, FS_PARTICULA, true);
+    const matLibre = material(VS_PARTICULA, FS_PARTICULA, false, null, BLEND_LIBRE);
     const matHaz = material(VS_HAZ, FS_HAZ, false, { side: THREE.DoubleSide });
     const lam = { side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 };
     const matLuzSuelo = material(VS_LAMINA, FS_LAMINA, false, lam), matCortina = material(VS_LAMINA, FS_LAMINA, true, lam);
@@ -3987,7 +4030,7 @@
     const poolSuma = crearPool(FX_CAPACIDAD.aditivo, matSuma, "aditivo", 6), poolHumo = crearPool(FX_CAPACIDAD.humo, matCapa, "humo", 5);
     recursos.push(poolSuma.g, poolHumo.g);
     escena.add(poolSuma.malla); escena.add(poolHumo.malla);
-    let t0Sector = 0, sectorId = null;
+    let t0Sector = 0, sectorId = null, mitadAmbiente = false;
     const ahoraSector = function () { return ctx.tiempo() - t0Sector; };
     const diag = { emitidas: {}, sobrescritasVivas: 0, avisosHuerfanos: 0 };
     const contar = function (clase, n) { diag.emitidas[clase] = (diag.emitidas[clase] || 0) + (n === undefined ? 1 : n); };
@@ -4004,10 +4047,10 @@
     // Especificaciones de ambiente del constructor (datos planos) → instancias cíclicas en uno o dos pools estáticos.
     // La aleatoriedad es de un generador propio (crearRng con semilla del sector), nunca rng() ni rnd() del decorado.
     function construirAmbiente(specs, halos, semilla) {
-      const porMezcla = { suma: [], capa: [] };
+      const porMezcla = { suma: [], capa: [], libre: [] };
       const azar = crearRng((semilla ^ 0xf00d) >>> 0);
       specs.forEach(function (s, idx) {
-        const lista = porMezcla[s.mezcla === "capa" ? "capa" : "suma"];
+        const lista = porMezcla[s.mezcla === "capa" || s.mezcla === "libre" ? s.mezcla : "suma"];
         const colores = Array.isArray(s.color) ? s.color : [s.color];
         const tipo = FX_TIPO[s.tipo || "disco"], modo = FX_MODO[s.modo || "caja"];
         const banderas = (s.banderas || []).reduce(function (a, b) { return a | FX_BANDERA[b]; }, 0);
@@ -4025,6 +4068,7 @@
           if (s.tau !== undefined) aX[3] = s.tau;
           if (s.ancho !== undefined) aX[3] = s.ancho;
           lista.push({
+            orden: i % 2,   // ronda 1 (M8): las pares de cada clase primero; en el escalón 1 se dibuja solo esa mitad
             aP: aP, aV: (s.v || [0, 0, 0]).concat([vida]), aW: (s.vv || [0, 0, 0]).concat([s.espera || 0]),
             aF: [s.g || 0, s.arrastre || 0, s.pulso || (s.aleteo || 0) * (0.6 + 0.8 * azar()), (idx * 131 + i * 0.6180339 * 97) % 997 + azar()],
             aS: [tam, tam * (s.crece === undefined ? 1 : s.crece), tipo, modo],
@@ -4039,20 +4083,25 @@
       // FOTO (color sRGB × brillo elevado a 2,2) y mismo tamaño en pantalla.
       halos.forEach(function (h) {
         const c = colorArte(h.color).multiplyScalar(Math.pow(h.brillo === undefined ? 0.6 : h.brillo, 2.2));
-        porMezcla.suma.push({
-          aP: h.p.concat([0]), aV: [0, 0, 0, 1], aW: [0, 0, 0, 0], aF: [0, 0, h.pulso || 0, porMezcla.suma.length % 997],
+        // Ronda 1 (M1): los halos lejanos sin niebla (sol de la arena, ventana de S3) suman sin el alfa de destino: el
+        // cielo de F3 no da permiso de bloom (alfa 0) y el disco del sol desaparecía. La profundidad los tapa tras un cuerpo.
+        const destino = h.sinNiebla ? porMezcla.libre : porMezcla.suma;
+        destino.push({
+          orden: -1,
+          aP: h.p.concat([0]), aV: [0, 0, 0, 1], aW: [0, 0, 0, 0], aF: [0, 0, h.pulso || 0, destino.length % 997],
           aS: [h.tam, h.tam, FX_TIPO.halo, FX_MODO.estatico], aC: [c.r, c.g, c.b, 1], aX: [0, 0, 0, 0],
           aY: [0, 0, 0, h.sinNiebla ? FX_BANDERA.sinNiebla : 0],
         });
       });
       contar("halo", halos.length);
       const mallas = [];
-      ["suma", "capa"].forEach(function (k) {
-        const lista = porMezcla[k]; if (!lista.length) return;
-        const pool = crearPool(lista.length, k === "suma" ? matSuma : matCapa, "ambiente-" + k, k === "suma" ? 4 : 3);
+      ["suma", "capa", "libre"].forEach(function (k) {
+        const lista = porMezcla[k].sort(function (a, b) { return a.orden - b.orden; }); if (!lista.length) return;   // estable
+        const pool = crearPool(lista.length, k === "suma" ? matSuma : k === "capa" ? matCapa : matLibre, "ambiente-" + k, k === "suma" ? 4 : k === "capa" ? 3 : 5);
         lista.forEach(function (q, i) { ATR.forEach(function (n) { pool.a[n].array.set(q[n], i * 4); }); });
         ATR.forEach(function (n) { pool.a[n].setUsage(THREE.StaticDrawUsage); pool.a[n].needsUpdate = true; });
-        pool.g.instanceCount = lista.length; pool.n = lista.length;
+        pool.n = lista.length; pool.malla.userData.nMitad = lista.filter(function (q) { return q.orden <= 0; }).length;
+        pool.g.instanceCount = mitadAmbiente ? pool.malla.userData.nMitad : pool.n;
         mallas.push(pool.malla);
       });
       return mallas;
@@ -4171,8 +4220,11 @@
     // ---- puertas vivas (T2.9). p.malla queda intacta: la animación es un clon con la geometría y el material de la
     // puerta (mismo programa, ya compilado), en la escena del juego. Las partículas salen del anillo de evento con
     // semillas hash32(tic, …): la misma partida da la misma imagen.
+    // Ronda 1 (ALTO 2): solo la parte opaca. Los hijos aditivos (franja y charco de luz bajo la persiana de S2) o
+    // translúcidos (velo del iris de S3) no se clonan: barrían el pasillo a la altura de los ojos.
     function clonCompartido(o) {
-      const c = o.isMesh ? new THREE.Mesh(o.geometry, o.material) : new THREE.Group();
+      const mt = o.isMesh ? o.material : null, opaco = mt && !mt.transparent && mt.blending === THREE.NormalBlending;
+      const c = opaco ? new THREE.Mesh(o.geometry, mt) : new THREE.Group();
       c.position.copy(o.position); c.quaternion.copy(o.quaternion); c.scale.copy(o.scale); c.renderOrder = o.renderOrder;
       o.children.forEach(function (h) { c.add(clonCompartido(h)); });
       return c;
@@ -4187,15 +4239,21 @@
       if (!p.cerrada) {
         contar("puerta.abre");
         const clon = clonCompartido(m); clon.position.z = z; clon.name = "fx-puerta";
-        ctx.escena().add(clon); clones.push({ malla: clon, t0: t, tipo: id, dur: id === "S1" ? 0.3 : id === "S2" ? 0.8 : 0.6 });
+        ctx.escena().add(clon); clones.push({ malla: clon, t0: t, tipo: id, dur: id === "S1" ? 0.3 : id === "S2" ? 0.55 : 0.6 });
         if (id === "S1") {
           // La membrana se agrieta en 0,3 s y estalla en 120 esquirlas con escarcha.
           const lm = mallaLaminas([{ tipo: "grietas", p: [0, 3.6, z + 0.06], eu: [1, 0, 0], ev: [0, 1, 0], w: 7.5, h: 4.6, color: 0xdcefff, k: 0.85, t0: t }], false, 7);
-          escena.add(lm); laminasEvento.push({ malla: lm, fin: t + 0.36 });
+          escena.add(lm); laminasEvento.push({ malla: lm, fin: t + 0.3 });   // ronda 1 (b3): lo mismo que la membrana
           for (let i = 0; i < 120; i++) {
             const x = (rnd() * 2 - 1) * 6.8, y = 0.3 + rnd() * 6.4, c = lin(i % 3 ? 0xcfe6f5 : 0xffffff, 0.85);
             emitir(poolSuma, { aP: [x, y, z + 0.1, t + 0.3], aV: [x * 0.25 + (rnd() - 0.5) * 2, 1 + rnd() * 3, 2 + rnd() * 5, 1.2 + rnd()], aW: [0, 0, 0, 0],
-              aF: [9.8, 0.4, 0, rnd() * 900], aS: [0.06 + rnd() * 0.12, 0.05, FX_TIPO.esquirla, FX_MODO.evento], aC: [c.r, c.g, c.b, 0.95], aX: [0, 0, 0, 0], aY: [0, 0, 0, FX_BANDERA.rebote] });
+              aF: [9.8, 0.4, 0, rnd() * 900], aS: [0.06 + rnd() * 0.12, 0.05, FX_TIPO.esquirla, FX_MODO.evento], aC: [c.r, c.g, c.b, 0.95], aX: [0, 0, 0, 0], aY: [0, 0, 0, FX_BANDERA.rebote | FX_BANDERA.minimo] });
+          }
+          // Ronda 1 (b4): anillo de vaho claro (≤ 0,9) que se abre en el plano de la membrana: el estallido se lee a 20 m.
+          for (let i = 0; i < 3; i++) {
+            const c = lin(0xe4eef5, 0.85);
+            emitir(poolHumo, { aP: [0, 3.4, z + 0.12 + 0.05 * i, t + 0.28 + 0.05 * i], aV: [0, 0, 0, 0.7], aW: [0, 0, 0, 0],
+              aF: [0, 0, 0, rnd() * 900], aS: [1.5, 13, FX_TIPO.anillo, FX_MODO.evento], aC: [c.r, c.g, c.b, 0.55 - 0.12 * i], aX: [0, 0, 0, 0], aY: [0, 0, 0, 0] });
           }
           for (let i = 0; i < 40; i++) {
             const x = (rnd() * 2 - 1) * 7, y = 0.2 + rnd() * 6, c = lin(0xe4eef5, 0.9);
@@ -4204,9 +4262,10 @@
           }
           contar("puerta.esquirlas", 120);
         } else if (id === "S2") {
-          // La persiana sube 4 m en 0,8 s con chispas en las guías (x ±6,9).
+          // La persiana se enrolla hacia el cajón (y 6,3) en 0,55 s, ya subida un 30 % (b9), con chispas en las guías
+          // (x ±6,9) a la altura de su borde inferior.
           for (let i = 0; i < 90; i++) {
-            const s = i % 2 ? 1 : -1, td = t + rnd() * 0.8, y = 0.4 + rnd() * 4.2 + 5 * (td - t);
+            const s = i % 2 ? 1 : -1, td = t + rnd() * 0.55, k = 0.3 + 0.7 * sat01((td - t) / 0.55), y = 0.35 + 5.95 * k * k * (3 - 2 * k) + rnd() * 0.3;
             emitir(poolSuma, { aP: [s * 6.9, Math.min(y, 6.2), z + 0.2, td], aV: [-s * (0.5 + rnd() * 2), rnd() * 2, 0.5 + rnd() * 2, 0.5 + rnd() * 0.6], aW: [0, 0, 0, 0],
               aF: [9.8, 0.6, 0, rnd() * 900], aS: [0.035, 0.035, FX_TIPO.chispa, FX_MODO.evento], aC: [1, 1, 1, 1], aX: [0, 0, 0, 0.05], aY: [0, 0, 0, FX_BANDERA.rebote | FX_BANDERA.rampa] });
           }
@@ -4220,8 +4279,14 @@
           }
           contar("puerta.polvo", 60);
         }
-        // Umbral oro del hueco abierto (plan: «oro = puertas abiertas»), ≤ 0,9 lineal: no florece.
-        const lm = mallaLaminas([{ tipo: "umbral", p: [0, 2.6, z], eu: [1, 0, 0], ev: [0, 1, 0], w: 6.8, h: 2.6, color: 0xffcf8a, k: 0.16, t0: t }], false, 1);
+        // Umbral oro del hueco abierto (plan: «oro = puertas abiertas»): dos jambas finas junto al marco y una franja en
+        // el suelo, en mezcla normal (≤ 0,85 lineal: no florece). Ronda 1 (ALTO 1): ya no es una lámina que cierra el
+        // hueco y lavaba la pantalla al cruzarla; de cerca (< 3 m) se apaga.
+        const lm = mallaLaminas([
+          { tipo: "umbral", p: [-6.75, 2.4, z + 0.05], eu: [1, 0, 0], ev: [0, 1, 0], w: 0.22, h: 2.4, color: 0xffcf8a, k: 0.6, t0: t },
+          { tipo: "umbral", p: [6.75, 2.4, z + 0.05], eu: [1, 0, 0], ev: [0, 1, 0], w: 0.22, h: 2.4, color: 0xffcf8a, k: 0.6, t0: t },
+          { tipo: "umbral", p: [0, 0.025, z], eu: [1, 0, 0], ev: [0, 0, 1], w: 6.6, h: 0.3, color: 0xffcf8a, k: 0.45, t0: t },
+        ], true, 3);
         escena.add(lm); laminasEvento.push({ malla: lm, fin: Infinity, puerta: p });
       } else {
         contar("puerta.cierra");
@@ -4246,7 +4311,7 @@
       eventosAgita.push([x, z, t]); if (eventosAgita.length > 4) eventosAgita.shift();
       contar("agita");
     }
-    function paso() {
+    function paso(dt) {
       const t = ahoraSector(), vivos = new Set();
       for (const e of ctx.enemigos()) if (!e.muerto) vivos.add(e);
       vivosPrev.forEach(function (e) { if (!vivos.has(e)) agitar(e.grupo.position.x, e.grupo.position.z, t); });
@@ -4261,12 +4326,12 @@
       if (fase === 2 && estadoFase.fase !== 2) U.uF2t.value.set(t, LEJOS);
       if (fase !== 2 && estadoFase.fase === 2) U.uF2t.value.y = t;
       estadoFase.fase = fase;
-      const kk = 1 - Math.exp(-1 / 60 / 0.7);
+      const kk = 1 - Math.exp(-(dt === undefined ? 1 / 60 : dt) / 0.7);   // ronda 1 (b1): por tiempo de paso, no por llamada
       estadoFase.f2 += ((fase >= 2 ? 1 : 0) - estadoFase.f2) * kk;
       estadoFase.vortice += ((fase === 3 ? 1 : 0) - estadoFase.vortice) * kk;
     }
 
-    const tmpV = v3(), tmpM = new THREE.Matrix3();
+    const tmpV = v3(), tmpM = new THREE.Matrix3(), enemCerca = [];
     function actualizar(camara, extra) {
       const t = ahoraSector();
       U.uT.value = t;
@@ -4282,6 +4347,13 @@
       for (const p of ctx.pickups()) { if (nc >= 8) break; if (p.malla) U.uClaros.value[nc++].set(p.malla.position.x, p.malla.position.z); }
       U.uNClaros.value = nc;
       U.uJugador.value.copy(ctx.jugador().pos);
+      // Ronda 1 (ALTO 3): los ≤ 8 enemigos vivos más cercanos a la cámara (centro a +1 m, radio 1,8 m): el humo bajo y
+      // el de evento se apartan de ellos en pantalla.
+      enemCerca.length = 0;
+      for (const e of ctx.enemigos()) if (!e.muerto && e.grupo) enemCerca.push(e);
+      enemCerca.sort(function (a, b) { return a.grupo.position.distanceToSquared(camara.position) - b.grupo.position.distanceToSquared(camara.position); });
+      U.uNEnem.value = Math.min(8, enemCerca.length);
+      for (let i = 0; i < U.uNEnem.value; i++) { const g = enemCerca[i].grupo.position; U.uEnem.value[i].set(g.x, g.y + 1.0, g.z, 1.8); }
       const cc = ctx.coloso();
       if (cc && !cc.muerto) {
         U.uColoso.value.set(cc.grupo.position.x, cc.grupo.position.z, 5.5, 1);
@@ -4299,15 +4371,23 @@
       }
       // Clones de las puertas: función pura del tiempo desde el evento.
       clones = clones.filter(function (c) {
-        const e = t - c.t0, k = sat01(e / c.dur), s = k * k * (3 - 2 * k);
-        if (e < 0 || e > c.dur + 0.05) { quitar(c.malla); return e < 0; }
-        if (c.tipo === "S1") c.malla.visible = e < 0.3;   // se agrieta y estalla
-        else if (c.tipo === "S2") c.malla.position.y = 4 * s;
-        else {   // gira 90° alrededor del centro del iris (0; 2,9) y se retrae hacia él
-          const th = s * Math.PI / 2, q = 1 - 0.85 * s;
-          c.malla.rotation.z = th; c.malla.scale.set(q, q, 1);
-          c.malla.position.set(2.9 * q * Math.sin(th), 2.9 - 2.9 * q * Math.cos(th), c.malla.position.z);
+        const e = t - c.t0;
+        if (e < 0) return true;
+        if (e > c.dur + 0.05) { quitar(c.malla); return false; }
+        if (c.tipo === "S1") { c.malla.visible = e < 0.3; return true; }   // se agrieta y estalla
+        if (c.tipo === "S2") {
+          // Ronda 1 (ALTO 2, b9): se enrolla hacia el cajón (pivote arriba, y 6,3) en vez de subir entera atravesando la
+          // cercha; empieza ya subida un 30 %.
+          const k = 0.3 + 0.7 * sat01(e / c.dur), s = k * k * (3 - 2 * k), q = Math.max(0.001, 1 - s);
+          c.malla.scale.set(1, q, 1); c.malla.position.y = 6.3 * (1 - q);
+          return true;
         }
+        // Iris de S3 (ronda 1, ALTO 2): los pétalos giran 90° y se abren hacia el marco (escala radial alrededor del
+        // centro del ojo (0; 2,9)), donde los tapan paredes, suelo y techo; el disco nunca se traslada por el pasillo.
+        const k = sat01(e / c.dur), s = k * k * (3 - 2 * k), th = s * Math.PI / 2, q = 1 + 1.8 * s;
+        c.malla.rotation.z = th; c.malla.scale.set(q, q, 1);
+        // Rotar y escalar alrededor de (0; 2,9): p' = R·S·(p − c) + c, con el origen del clon en (0; 0).
+        c.malla.position.set(2.9 * q * Math.sin(th), 2.9 - 2.9 * q * Math.cos(th), c.malla.position.z);
         return true;
       });
       laminasEvento = laminasEvento.filter(function (l) { if (t > l.fin) { quitar(l.malla); l.malla.geometry.dispose(); return false; } return true; });
@@ -4316,6 +4396,12 @@
     return {
       escena: escena,
       montar: montar, vaciar: vaciar, puerta: puerta, paso: paso, actualizar: actualizar,
+      // Ronda 1 (M8): en el escalón 1 de la calidad automática, la mitad de las partículas de ambiente de cada clase (los
+      // halos siempre), sin reconstruir búferes.
+      escalon: function (nivel) {
+        mitadAmbiente = nivel >= 1;
+        mallasSector.forEach(function (m) { if (m.userData.nMitad !== undefined) m.geometry.instanceCount = mitadAmbiente ? m.userData.nMitad : m.geometry.attributes.aP.count; });
+      },
       // Pase P0b: dibuja la escena FX sobre lo ya pintado, sin borrar. Con la profundidad resuelta de FOTO (MSAA), las
       // partículas y los haces se suavizan contra la escena; sin MSAA (escalón 1) la textura de profundidad está enlazada
       // al destino y leerla sería realimentación: sin suavizado.
@@ -4336,7 +4422,7 @@
         return {
           emitidas: diag.emitidas, sobrescritasVivas: diag.sobrescritasVivas, avisosHuerfanos: diag.avisosHuerfanos,
           vivas: { ambiente: vivasAmb, aditivo: vs, humo: vh }, capacidad: { aditivo: poolSuma.cap, humo: poolHumo.cap },
-          haces: hacesLuz.length, clones: clones.length, laminasEvento: laminasEvento.length, puntos: 0,
+          haces: hacesLuz.length, clones: clones.length, laminasEvento: laminasEvento.length, puntos: 0, mitad: mitadAmbiente,
         };
       },
       liberar: function () {
@@ -4371,14 +4457,16 @@
       laminas.push({ tipo: "gauss", p: [a[0] + d[0] * tS, 0.02, a[2] + d[2] * tS], w: 1.3, h: 1.0, color: 0xbcd8ea, k: 0.045, mod: 1 });
       // Nieve fina que cae de cada hoja (T2.3): 120 copos a lo largo del haz.
       ambiente.push({ clase: "nieveHoja", n: 120, modo: "segmento", tipo: "copo", p: a, x: [b[0] - a[0], b[1] - a[1], b[2] - a[2]], ancho: 0.12,
-        v: [0, -0.5, 0], vv: [0.1, 0.1, 0.1], vida: [3, 5], tam: [0.035, 0.06], color: 0xe8f0f6, k: 0.9, alfa: 0.8, haz: 1 });
+        v: [0, -0.5, 0], vv: [0.1, 0.1, 0.1], vida: [3, 5], tam: [0.035, 0.06], color: 0xe8f0f6, k: 0.9, alfa: 0.9, haz: 1, banderas: ["minimo"] });
     }
     // Haz ancho desde el portal frío del fondo (r 3 → 6 m en 30 m).
-    haces.push({ forma: "cono", a: [0, 2.2, g.zFin - 0.4], b: [0, 3.2, g.zFin + 30], r0: 3, r1: 6, lados: 20, color: 0xdce9f2, k: 0.04, luz: false });
+    haces.push({ forma: "cono", a: [0, 2.2, g.zFin - 0.4], b: [0, 3.2, g.zFin + 30], r0: 3, r1: 6, lados: 20, color: 0xdce9f2, k: 0.04, luz: false, mod: 5 });
     ambiente.push(
       // Escarcha (T2.3, T2.14): cae a 0,3 m/s y deriva; centellea con la clave (tope 0,9 lineal: no florece).
-      { clase: "escarcha", n: 2500, p: [0, 8.5, 0], x: [7.2, 0.5, 20], v: [0, -0.3, 0], vv: [0.05, 0.05, 0.05], vida: [24, 28], aleteo: 0.25,
-        tam: [0.04, 0.07], color: 0xd8e2ea, k: 0.9, alfa: 0.75, haz: 1, claros: true, banderas: ["envolver", "centelleo"] },
+      // Ronda 1 (M6): menos escarcha global y más tenue (sin encenderse en los haces): la nieve de cada hoja, ≥ 3× más
+      // brillante, se lee como la que cae por la grieta.
+      { clase: "escarcha", n: 1200, p: [0, 8.5, 0], x: [7.2, 0.5, 20], v: [0, -0.3, 0], vv: [0.05, 0.05, 0.05], vida: [24, 28], aleteo: 0.25,
+        tam: [0.04, 0.07], color: 0xd8e2ea, k: 0.35, alfa: 0.6, claros: true, banderas: ["envolver", "centelleo"] },
       { clase: "ceniza", n: 1500, mezcla: "capa", p: [0, 8.5, 0], x: [7.2, 0.5, 20], v: [0, -0.22, 0], vv: [0.04, 0.04, 0.04], vida: [30, 36], aleteo: 0.35,
         tam: [0.05, 0.09], color: 0x9a8f86, alfa: 0.55, claros: true, banderas: ["envolver"] },
       // Spindrift a ras de suelo (y < 0,4) con un frente de ráfaga cada 7 s.
@@ -4404,8 +4492,10 @@
     // Conos de sodio (T2.1, en matHaz) y charcos gaussianos que los acompañan al mecerse (T2.2, T2.8).
     encendidas.forEach(function (q, i) {
       const f = faseFx(i) * 6.2832;
-      haces.push({ forma: "cono", a: [q[0], 4.9, q[1]], b: [q[0], 0.05, q[1]], r0: 0.42, r1: 1.65, lados: 12, color: 0xffb347, k: 0.05, mod: 2, fase: f });
-      laminas.push({ tipo: "gauss", p: [q[0], 0.022, q[1]], w: 1.0, h: 1.75, color: 0xffb347, k: 0.06, mod: 2, fase: f, alto: 4.9 });
+      // Ronda 1 (M2): el naranja de sodio de la tanda 1 (SODIO_FOTO #ffa04c, no el #ffb347 del lienzo) y menos k: el
+      // centro del cono no satura hacia el oro de recompensa (D7, también en deuteranopia).
+      haces.push({ forma: "cono", a: [q[0], 4.9, q[1]], b: [q[0], 0.05, q[1]], r0: 0.42, r1: 1.65, lados: 12, color: SODIO_FOTO, k: 0.032, mod: 2, fase: f });
+      laminas.push({ tipo: "gauss", p: [q[0], 0.022, q[1]], w: 1.0, h: 1.75, color: SODIO_FOTO, k: 0.04, mod: 2, fase: f, alto: 4.9 });
     });
     // Cinco láminas del lucernario a 35° (por encima de 4,5 m dentro del carril).
     for (let j = 0; j < 5; j++) {
@@ -4414,13 +4504,13 @@
         color: 0xe8c8a8, k: 0.06, yMin: 4.5 });
     }
     // Gobo de las correas en el suelo (franjas de 0,4 m cada 4,4 m) con nubes que pasan.
-    laminas.push({ tipo: "gobo", p: [-2.6, 0.018, (g.zIni + g.zFin) / 2], w: 1.6, h: g.largo / 2 - 2, color: 0xe8c8a8, k: 0.035 });
+    laminas.push({ tipo: "gobo", p: [-2.6, 0.018, (g.zIni + g.zFin) / 2], w: 1.9, h: g.largo / 2 - 2, color: 0xe8c8a8, k: 0.03 });
     ambiente.push(
       { clase: "polvo", n: 1800, p: [0, 4.5, 0], x: [7.2, 4.5, 20], v: [0, -0.04, 0], vv: [0.05, 0.03, 0.05], vida: [30, 40], aleteo: 0.3,
         tam: [0.035, 0.06], color: 0xb8a890, k: 0.6, alfa: 0.25, haz: 1, claros: true, banderas: ["envolver"] },
       // Motas ámbar apagado dentro de los conos, brillo ∝ (1 − r/R)²: solo bajan o flotan (sin aleteo: nunca suben).
       { clase: "motasSodio", n: 500, modo: "cono", ps: encendidas.map(function (q) { return [q[0], 4.75, q[1]]; }), x: [1.45, 4.6, 0.42],
-        v: [0, -0.06, 0], vv: [0.03, 0.04, 0.03], vida: [10, 16], tam: [0.025, 0.045], color: 0xe89a50, k: 0.22, alfa: 0.9, claros: true }
+        v: [0, -0.06, 0], vv: [0.03, 0.04, 0.03], vida: [10, 16], tam: [0.03, 0.05], color: 0xe88a50, k: 0.3, alfa: 0.9, claros: true, banderas: ["minimo"] }
     );
     // Soldaduras (T2.4): ráfagas de 0,6 s a 80 chispas/s y 1,1 s apagadas, desfasadas; arco que parpadea, charco y humo.
     for (let k = 0; k < n; k++) {
@@ -4428,18 +4518,18 @@
       ambiente.push(
         { clase: "soldadura", n: 48, modo: "rafaga", tipo: "chispa", p: [-5.0, 3.5, z], fase: fase, periodo: per, rafaga: 0.6, ranuras: 48,
           v: [0.8, 0.3, 0], vv: [2.4, 1.8, 2.4], g: 9.8, arrastre: 0.6, vida: [0.6, 1.1], tam: [0.06, 0.04], tau: 0.09, color: 0xffffff, alfa: 1,
-          banderas: ["rebote", "rampa"] },
+          banderas: ["rebote", "rampa", "enemigos"] },   // ronda 1 (b7): se apagan junto a un enemigo vivo en pantalla
         { clase: "arco", n: 1, modo: "estatico", tipo: "halo", p: [-5.0, 3.55, z], gate: [per, 0.6, fase * per], vida: [1, 1], tam: [0.5, 0.5],
           color: 0xcfe6ff, k: 2.6, banderas: ["arco"] },
         { clase: "humoSoldadura", n: 7, mezcla: "capa", tipo: "humo", p: [-5.0, 3.9, z], x: [0.15, 0.1, 0.15], v: [0.15, 0.3, 0], vv: [0.1, 0.1, 0.1],
-          vida: [3, 4], aleteo: 0.1, tam: [0.35, 0.35], crece: 3, color: 0x8a8078, alfa: 0.16 }
+          vida: [3, 4], aleteo: 0.1, tam: [0.35, 0.35], crece: 3, color: 0xb8b2aa, alfa: 0.16, claros: true, banderas: ["enemigos"] }
       );
       laminas.push({ tipo: "soldadura", p: [-5.0, 0.024, z], w: 1.6, h: 1.6, color: 0xffd9a0, k: 0.035, fase: fase * per });
     }
     // Vapor de dos respiraderos (0,8 s cada 5 s).
     [[-4.5, -5.5], [4.5, -TRAMO - 5.5]].forEach(function (q, i) {
       ambiente.push({ clase: "vapor", n: 16, modo: "rafaga", mezcla: "capa", tipo: "humo", p: [q[0], 0.1, q[1]], fase: 0.5 * i, periodo: 5, rafaga: 0.8, ranuras: 16,
-        v: [0, 2.2, 0], vv: [0.4, 0.6, 0.4], arrastre: 1.0, vida: [1.6, 2.2], tam: [0.25, 0.25], crece: 5, color: 0xd8d4cc, alfa: 0.22 });
+        v: [0, 2.2, 0], vv: [0.4, 0.6, 0.4], arrastre: 1.0, vida: [1.6, 2.2], tam: [0.25, 0.25], crece: 5, color: 0xe8eef2, alfa: 0.24, claros: true, banderas: ["enemigos"] });   // ronda 1 (M3): frío y claro
     });
     // Lámparas rotas: 12 chispas cada ≈ 2,3 s.
     rotas.forEach(function (q, i) {
@@ -4466,20 +4556,24 @@
     const g = lucesPasillo(n), zV = g.zFin, haces = [], laminas = [], ambiente = [];
     // Haz de la ventana-ojo (elipse 4,2 × 2,2 m que se abre 1,4× en 16 m) y dos haces finos por las juntas del techo.
     haces.push({ forma: "cono", a: [0.6, 3.3, zV + 0.15], b: [0.2, 1.6, zV + 16], r0: 1, r1: 1.4, elipse: [2.1, 1.1], lados: 20, color: 0xffb07a, k: 0.05, mod: 4 });
-    haces.push({ forma: "cono", a: [-3.0, 6.25, zV + 7], b: [-3.6, 1.5, zV + 9], r0: 0.1, r1: 0.35, lados: 8, color: 0xff9a6c, k: 0.04, yMin: 2.6 });
-    haces.push({ forma: "cono", a: [2.8, 6.25, zV + 12], b: [3.4, 1.5, zV + 14], r0: 0.1, r1: 0.35, lados: 8, color: 0xff9a6c, k: 0.04, yMin: 2.6 });
-    // Camino de luz de la ventana a la cámara (T2.2): 3 × 18 m, más claro hacia la ventana y en rasante.
-    laminas.push({ tipo: "camino", p: [0.3, 0.021, zV + 9], eu: [1, 0, 0], ev: [0, 0, 1], w: 1.5, h: 9, color: 0xffb07a, k: 0.14, mod: 4 });
+    haces.push({ forma: "cono", a: [-3.0, 6.25, zV + 7], b: [-3.6, 1.5, zV + 9], r0: 0.1, r1: 0.35, lados: 8, color: 0xff9a6c, k: 0.05, yMin: 2.6, mod: 4 });
+    haces.push({ forma: "cono", a: [2.8, 6.25, zV + 12], b: [3.4, 1.5, zV + 14], r0: 0.1, r1: 0.35, lados: 8, color: 0xff9a6c, k: 0.05, yMin: 2.6, mod: 4 });
+    // Camino de luz de la ventana a la cámara (T2.2), más claro hacia la ventana y en rasante. Ronda 1 (ALTO 5): llega
+    // hasta el arranque del pasillo (antes, 18 m junto a la ventana, que la niebla apagaba vistos desde la entrada).
+    const zc = (zV + g.zIni - 3) / 2, hc = (g.zIni - 3 - zV) / 2;
+    laminas.push({ tipo: "camino", p: [0.3, 0.021, zc], eu: [1, 0, 0], ev: [0, 0, 1], w: 1.6, h: hc, color: 0xffb07a, k: 0.03, mod: 4 });
     ambiente.push(
       // Brasas que flotan hacia la ventana (−z a 0,2 m/s, vy ≤ 0,08: no imitan las motas del pickup).
       { clase: "brasas", n: 2200, tipo: "brasa", p: [0, 3.1, 0], x: [7.2, 3.0, 20], v: [0, 0.03, -0.2], vv: [0.05, 0.03, 0.05], vida: [15, 22], aleteo: 0.06,
-        tam: [0.025, 0.045], color: 0xff8a4c, k: 2.5, alfa: 0.9, claros: true, banderas: ["envolver"] },
+        tam: [0.08, 0.13], color: 0xff8a4c, k: 1.6, alfa: 0.9, claros: true, banderas: ["envolver", "minimo"] },   // ronda 1: 3–5 px a 10–20 m
       // Motas en el haz de la ventana, con fase de Henyey-Greenstein (g 0,6) hacia la luz.
       { clase: "motasVentana", n: 400, p: [0.4, 2.5, zV + 8], x: [2.6, 1.6, 8], v: [0, -0.01, 0.03], vv: [0.03, 0.02, 0.03], vida: [20, 30], aleteo: 0.15,
-        tam: [0.025, 0.04], color: 0xe0b890, k: 0.35, alfa: 0.7, haz: 1, banderas: ["hg"] },
+        tam: [0.025, 0.04], color: 0xe0b890, k: 0.35, alfa: 0.7, haz: 1, claros: true, banderas: ["hg", "minimo"] },
       // Humo bajo delante de la ventana (60 sprites de 2,5–4 m, y 0–0,8), iluminado: sombra y contraluz.
-      { clase: "humoBajo", n: 60, mezcla: "capa", tipo: "humo", p: [0, 0.4, zV + 6], x: [6.5, 0.4, 5], v: [0.05, 0, 0.03], vv: [0.05, 0, 0.05], vida: [20, 30], aleteo: 0.2,
-        tam: [2.5, 4], crece: 1.1, color: [0x8a5040, 0xa06048], alfa: 0.12 }
+      // Ronda 1 (ALTO 3): recortado por encima de 1,2 m (techo), apartado de los enemigos vivos y de las recompensas: la
+      // silueta D1 del élite y el botiquín quedan sin velo.
+      { clase: "humoBajo", n: 60, mezcla: "capa", tipo: "humo", p: [0, 0.3, zV + 6], x: [6.5, 0.3, 5], v: [0.05, 0, 0.03], vv: [0.05, 0, 0.05], vida: [20, 30], aleteo: 0.2,
+        tam: [2.5, 3.5], crece: 1.05, color: [0x8a5040, 0xa06048], alfa: 0.12, claros: true, banderas: ["techo", "enemigos"] }
     );
     // Cortocircuitos junto a los cables: 8 chispas frías y un destello de 0,05 s cada ≈ 4 s (en trazo, nunca en esfera).
     [[-6.6, 4.9, zV + 20], [6.6, 4.9, zV + 34], [-6.6, 4.9, zV + 48]].forEach(function (q, i) {
@@ -4488,7 +4582,8 @@
       ambiente.push(
         { clase: "cortocircuito", n: 8, modo: "rafaga", tipo: "chispa", p: q, fase: f, periodo: 4.0, rafaga: 0.05, ranuras: 8,
           v: [s * 0.6, -0.6, 0], vv: [1.8, 1.2, 1.8], g: 9.8, arrastre: 0.5, vida: [0.4, 0.7], tam: [0.025, 0.025], tau: 0.05, color: 0xbfe0ff, k: 1.6, alfa: 1, banderas: ["rebote"] },
-        { clase: "destello", n: 1, modo: "estatico", tipo: "halo", p: q, gate: [4.0, 0.05, f * 4.0], vida: [1, 1], tam: [0.7, 0.7], color: 0xbfe0ff, k: 1.5 }
+        // Ronda 1 (b5): el destello es un trazo de 1,4 m a lo largo del cable, no un halo redondo.
+        { clase: "destello", n: 1, modo: "estatico", tipo: "chispa", p: [q[0], q[1], q[2] - 0.7], vv: [0, 0, 1.4], gate: [4.0, 0.05, f * 4.0], vida: [1, 1], tam: [0.08, 0.08], color: 0xbfe0ff, k: 1.5 }
       );
     });
     return { haces: haces, laminas: laminas, ambiente: ambiente, envoltura: [40, 0], luzDir: [0, -0.15, 1], hg: 0.6 };
@@ -4499,31 +4594,37 @@
     ambiente.push(
       // Ceniza con viento +x (claros y oscuros que aletean); nada oscuro junto al Coloso (D7).
       { clase: "ceniza", n: 6000, mezcla: "capa", p: [0, 9, 0], x: [25, 5, 25], v: [0, -0.15, 0], vv: [0.05, 0.05, 0.05], vida: [30, 45], aleteo: 0.45, viento: 1,
-        tam: [0.08, 0.16], color: [0x8a7a6a, 0xc8b2a4, 0x5e4a44], alfa: 0.6, claros: true, banderas: ["envolver", "coloso"] },
-      // Ceniza en vuelo: trazos cortos que dibujan el viento.
+        tam: [0.08, 0.16], color: [0x8a7a6a, 0xc8b2a4, 0x5e4a44], alfa: 0.6, claros: true, banderas: ["envolver", "coloso", "minimo"] },
+      // Ceniza en vuelo: trazos cortos que dibujan el viento. Ronda 1 (M5): sin núcleo claro (luma ≤ 150), más cortos y
+      // tenues: de lado no se confunden con una bala.
       { clase: "cenizaVuelo", n: 1500, mezcla: "capa", tipo: "serpentina", p: [0, 4.5, 0], x: [22, 4, 22], v: [1.6, -0.1, 0.2], vv: [0.4, 0.1, 0.4], vida: [3, 6], viento: 1, aleteo: 0.3,
-        tau: 0.14, tam: [0.025, 0.045], color: [0xc8b2a4, 0x8a7a6a], alfa: 0.55, claros: true, banderas: ["envolver", "coloso"] },
+        tau: 0.07, tam: [0.03, 0.05], color: [0x8a7a6a, 0x766658], alfa: 0.3, claros: true, banderas: ["envolver", "coloso"] },
       // Brasas que suben de las grietas exteriores (r > 22); en F2, el doble.
       { clase: "brasas", n: 1500, modo: "anular", tipo: "brasa", p: [0, 0, 0], x: [22.5, 32, 0.3], v: [0, 0.7, 0], vv: [0.15, 0.25, 0.15], vida: [6, 10], viento: 0.8,
-        tam: [0.08, 0.14], color: 0xff8a4c, k: 3.0, alfa: 0.9, banderas: ["coloso"] },
+        tam: [0.08, 0.14], color: 0xff8a4c, k: 3.0, alfa: 0.9, banderas: ["coloso", "minimo"] },
       { clase: "brasasF2", n: 1500, modo: "anular", tipo: "brasa", p: [0, 0, 0], x: [22.5, 32, 0.3], v: [0, 0.9, 0], vv: [0.15, 0.3, 0.15], vida: [6, 10], viento: 0.8,
-        tam: [0.08, 0.14], color: 0xff8a4c, k: 3.0, alfa: 0.9, banderas: ["coloso", "f2"] },
+        tam: [0.08, 0.14], color: 0xff8a4c, k: 3.0, alfa: 0.9, banderas: ["coloso", "f2", "minimo"] },
       // Serpentinas de arena rasante (y < 0,6), estiradas con el viento; nunca junto al jugador ni en la caja del Coloso.
       { clase: "serpentinas", n: 1200, mezcla: "capa", tipo: "serpentina", p: [0, 0.3, 0], x: [25, 0.25, 25], v: [1.8, 0, 0], vv: [0.4, 0, 0.4], vida: [2, 4], viento: 1,
         tau: 0.5, tam: [0.05, 0.09], color: 0xa08070, alfa: 0.3, banderas: ["envolver", "rasante"] },
-      // Dos remolinos de polvo a ±40 m, de 18 m de alto (hélice analítica).
-      { clase: "remolino", n: 150, modo: "remolino", mezcla: "capa", tipo: "humo", p: [-40, 0, -16], x: [3.0, 18, 1.4], vida: [6, 9], tam: [0.6, 1.2], crece: 1.6, color: 0xa08070, alfa: 0.25 },
-      { clase: "remolino", n: 150, modo: "remolino", mezcla: "capa", tipo: "humo", p: [40, 0, -16], x: [3.0, 18, -1.2], vida: [6, 9], tam: [0.6, 1.2], crece: 1.6, color: 0xa08070, alfa: 0.25 },
-      // F3: vórtice de 800 brasas en espiral hacia el núcleo, que mueren a r ≥ 1,5 m de él.
-      { clase: "vortice", n: 800, modo: "vortice", tipo: "brasa", p: [0, 0, 0], x: [9, 2.5, 2.4], vida: [2.5, 4], tam: [0.05, 0.08], color: 0xff8a4c, k: 2.0, alfa: 0.95 }
+      // Dos remolinos de polvo a ±40 m, de 18 m de alto (hélice analítica). Ronda 1 (M3): menos sprites, más grandes y
+      // solapados, en el claro de la paleta (no un enjambre de puntos oscuros que se lea como algo vivo).
+      { clase: "remolino", n: 60, modo: "remolino", mezcla: "capa", tipo: "humo", p: [-40, 0, -16], x: [3.0, 18, 1.4], vida: [6, 9], tam: [2.0, 3.2], crece: 1.5, color: 0xc8b0a0, alfa: 0.2 },
+      { clase: "remolino", n: 60, modo: "remolino", mezcla: "capa", tipo: "humo", p: [40, 0, -16], x: [3.0, 18, -1.2], vida: [6, 9], tam: [2.0, 3.2], crece: 1.5, color: 0xc8b0a0, alfa: 0.2 },
+      // F3: vórtice de 800 brasas en espiral hacia el núcleo, que mueren a r ≥ 1,5 m de él. Ronda 1 (ALTO 5): brasas de
+      // 0,15–0,25 m (≥ 3 px), de frente a la cámara y por delante del pecho (suma libre).
+      { clase: "vortice", n: 800, mezcla: "libre", modo: "vortice", tipo: "brasa", p: [0, 0, 0], x: [9, 2.5, 2.4], vida: [2.5, 4], tam: [0.15, 0.25], color: 0xff8a4c, k: 2.0, alfa: 0.95, banderas: ["minimo"] }
     );
     // Capas de aire (T2.7): tres cortinas de ceniza orientadas al centro y seis láminas de polvo rasante.
-    [[62, -0.42], [78, 0.05], [92, 0.38]].forEach(function (q) {
+    // Ronda 1: dos cortinas más, más cerca (r 46) y a los lados (nunca entre la cámara y el Coloso en el arranque).
+    [[46, -1.05], [46, 1.0], [62, -0.42], [78, 0.05], [92, 0.38]].forEach(function (q) {
       const r = q[0], t = q[1];
-      laminas.push({ tipo: "cortina", capa: true, p: [r * Math.sin(t), 13.5, -r * Math.cos(t)], eu: [Math.cos(t), 0, Math.sin(t)], ev: [0, 1, 0], w: 35, h: 14, color: 0x8a6a64, k: 1 });
+      laminas.push({ tipo: "cortina", capa: true, p: [r * Math.sin(t), 13.5, -r * Math.cos(t)], eu: [Math.cos(t), 0, Math.sin(t)], ev: [0, 1, 0], w: 35, h: 14, color: 0xb88a7a, k: 1 });
     });
-    [[16, -0.9, 0.2], [18, 0.8, 0.45], [26, -0.3, 0.7], [28, 0.35, 0.15], [12, 2.4, 0.35], [14, -2.5, 0.55]].forEach(function (q) {
-      laminas.push({ tipo: "rasante", capa: true, p: [q[0] * Math.sin(q[1]), q[2], -q[0] * Math.cos(q[1])], eu: [1, 0, 0], ev: [0, 0, 1], w: 20, h: 6, color: 0xa08070, k: 1 });
+    // Ronda 1: doce láminas de polvo rasante (antes seis), algo mayores y más claras: la bruma de suelo se lee.
+    [[16, -0.9, 0.2], [18, 0.8, 0.45], [26, -0.3, 0.7], [28, 0.35, 0.15], [12, 2.4, 0.35], [14, -2.5, 0.55],
+      [10, -0.2, 0.3], [11, 1.2, 0.5], [22, 1.6, 0.25], [24, -1.7, 0.4], [34, -0.6, 0.6], [36, 0.9, 0.3]].forEach(function (q) {
+      laminas.push({ tipo: "rasante", capa: true, p: [q[0] * Math.sin(q[1]), q[2], -q[0] * Math.cos(q[1])], eu: [1, 0, 0], ev: [0, 0, 1], w: 22, h: 8, color: 0xc0a090, k: 1.8 });
     });
     return { haces: [], laminas: laminas, ambiente: ambiente, viento: [1.2, 0, 0], envoltura: [50, 50], luzDir: [-sol[0], -sol[1], -sol[2]] };
   }
@@ -5176,6 +5277,7 @@
 
     // Vuelta a la ruta directa (calidad automática que baja a baja): se liberan los módulos y los materiales HDR.
     function bajarFoto() {
+      liberarFx();   // ronda 1 (M7): primero, para que un fallo posterior no deje fx vivo con las amenazas en la capa 2
       // En caliente (a mitad de sector) lo que ya está en escena cambia a los materiales de la ruta directa.
       const cambio = new Map();
       [["ojo", "lejos"], ["bala", "lejos"], ["hazOro", "aditivo"], ["emisivo", "arq"], ["detalle", "arq"]].forEach(function (par) { if (matsArte[par[0]]) cambio.set(matsArte[par[0]], matsArte[par[1]]); });
@@ -5257,7 +5359,7 @@
 
     // Un fallo de la tubería FOTO fuera de su construcción (ronda 2, M6): se baja a la ruta directa y se sigue.
     function fallaFoto() {
-      try { bajarFoto(); } catch (err2) { foto = cielo = materia = cuerpoFoto = null; }
+      try { bajarFoto(); } catch (err2) { liberarFx(); foto = cielo = materia = cuerpoFoto = null; }
       // El destino a medio montar puede quedar enlazado: se vuelve al lienzo y se olvida el estado GL guardado.
       if (renderer) { try { renderer.setRenderTarget(null); renderer.state.reset(); } catch (err3) { /* sin contexto */ } }
     }
@@ -5392,6 +5494,7 @@
       if (foto) {
         try {
           fx = crearFx(renderer, { reducir: reducirMovimiento, ctx: ctxFx });
+          if (nivelEscalon >= 1) fx.escalon(1);
           [luzHemi, luzSol, luzRelleno].forEach(function (l) { l.layers.enable(2); });
         } catch (err) { fx = null; }
       }
@@ -6735,6 +6838,7 @@
         if (foto && e.nivel === 1) {
           nivelEscalon = 1;
           if (materia) materia.uniforms.uDosEscalas.value = 0;
+          if (fx) fx.escalon(1);   // ronda 1 (M8): la mitad del ambiente de partículas
           if (foto.escalon(e) && renderer) ajustarTamano();
         } else {
           calidad = "baja"; nivelEscalon = 2;
@@ -7150,7 +7254,7 @@
       if (!arena && !terminado) actualizarSector();
       if (jugador.destello > 0) jugador.destello = Math.max(0, jugador.destello - dt);
       if (coloso && !coloso.muerto) animarColoso(coloso, dt);
-      if (fx) fx.paso();   // tanda 2: eventos visuales por tic (solo lee el estado)
+      if (fx) fx.paso(dt);   // tanda 2: eventos visuales por tic (solo lee el estado)
       if (foto) foto.fila(claveFoto(), Math.round(tiempo * 60));   // solo lee el estado: transición de 2 s por tics
       actualizarHUD();
     }
