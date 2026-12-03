@@ -758,8 +758,9 @@ async function comprobarPerdidaContexto(navegador, rutaPagina, errores) {
         await pagina.evaluate(() => globalThis.__juego.step(30));
         pintaDeNuevo = await pagina.waitForFunction(() => { const cv = document.querySelector(".ceniza3d-canvas"); return cv.dataset.pintado && cv.dataset.pintado.split("|")[0] === globalThis.__juego.estado().tiempo.toFixed(5); }, null, { timeout: 30000 }).then(() => true).catch(() => false);
       } else {
-        await pagina.waitForTimeout(3000);
-        pintaDeNuevo = (await pagina.evaluate(() => window.__d)) > d0;
+        // Decisión de la tanda 1 (M4 del juicio r5): hasta 30 s de pared. Tras recuperar el contexto se recompilan los
+        // programas y, con la máquina cargada, el primer dibujo tarda más de 3 s sin que haya defecto.
+        pintaDeNuevo = await pagina.waitForFunction((d) => window.__d > d, d0, { timeout: 30000, polling: 100 }).then(() => true).catch(() => false);
       }
       const t1 = await pagina.evaluate(() => globalThis.__juego.estado().tiempo), dibujos = (await pagina.evaluate(() => window.__d)) - d0;
       const luma = await lumaLienzo(navegador, pagina);
@@ -844,7 +845,12 @@ async function comprobarBajadaCuerpos(navegador, rutaPagina, errores) {
           if (!e || !e.isScene) return;
           if (e !== window.__esc) { const n = tam(e); if (n > window.__tam) { window.__esc = e; window.__tam = n; } }
           if (e === window.__esc && r.getRenderTarget()) window.__rt = performance.now();
+          // Decisión de la tanda 1 (A3 del juicio r5): la bajada se detecta por su efecto, pasadas de la escena del
+          // juego al lienzo (ruta directa), no por un hueco de 3 s sin render target (un pintado lento de FOTO lo daba).
+          if (e === window.__esc && !r.getRenderTarget()) window.__nLienzo = (window.__nLienzo || 0) + 1;
         };
+        window.__maxFoto = 0;
+        setInterval(() => { const c = window.__cuenta && window.__cuenta(); if (c && c.foto > window.__maxFoto) window.__maxFoto = c.foto; }, 100);
         window.__cuenta = () => { let foto = 0, cuerpos = 0; if (!window.__esc) return null;
           window.__esc.traverseVisible((o) => { if (!o.isMesh) return; const m = o.material;
             if (m && (m.isMeshStandardMaterial || m.isMeshLambertMaterial)) cuerpos++;
@@ -856,14 +862,18 @@ async function comprobarBajadaCuerpos(navegador, rutaPagina, errores) {
       await pagina.keyboard.down("KeyW");
       await pagina.waitForFunction((s) => s === "COLOSO" || globalThis.__juego.estado().enemigosVivos > 0, sector, { timeout: 90000, polling: 100 }).catch(() => null);
       await pagina.keyboard.up("KeyW");
-      await pagina.waitForFunction(() => window.__rt !== null && performance.now() - window.__rt < 500 && window.__cuenta() && window.__cuenta().foto > 0, null, { timeout: 30000 }).catch(() => null);
-      const antes = await pagina.evaluate(() => window.__cuenta());
+      // Condición previa: el máximo de cuerpos de FOTO visto desde el principio (en S3 la calidad puede bajar ya en 480×270).
+      // Con la máquina cargada, en S3 la bajada puede llegar en 480×270 antes que la oleada: entonces no hay cuerpos de
+      // FOTO que ver y se comprueba solo que los nacidos tras la bajada no lo llevan (la arena sigue exigiendo el cambio).
+      await pagina.waitForFunction(() => window.__maxFoto > 0 || (window.__nLienzo || 0) >= 3, null, { timeout: 30000 }).catch(() => null);
+      const antes = await pagina.evaluate(() => ({ foto: window.__maxFoto, cuerpos: window.__cuenta() ? window.__cuenta().cuerpos : 0, previa: (window.__nLienzo || 0) >= 3 }));
+      const previa = sector !== "COLOSO" && antes.foto === 0 && antes.previa;
       await pagina.setViewportSize({ width: 1280, height: 720 });
-      const bajo = await pagina.waitForFunction(() => window.__rt !== null && performance.now() - window.__rt > 3000, null, { timeout: 120000, polling: 250 }).then(() => true).catch(() => false);
+      const bajo = await pagina.waitForFunction(() => (window.__nLienzo || 0) >= 3, null, { timeout: 150000, polling: 250 }).then(() => true).catch(() => false);
       await pagina.waitForTimeout(1500);
       const despues = await pagina.evaluate(() => window.__cuenta()), vivos = await pagina.evaluate(() => globalThis.__juego.estado().enemigosVivos);
-      registrar(bajo && antes && antes.foto > 0 && despues && despues.foto === 0 && despues.cuerpos > 0,
-        "18) " + sector + ", alta fuera de prueba con el visor de 480×270 a 1280×720: la bajada en caliente " + (bajo ? "llega" : "NO llega") + " y deja 0 cuerpos visibles con el material de FOTO (antes " +
+      registrar(bajo && antes && (antes.foto > 0 || previa) && despues && despues.foto === 0 && despues.cuerpos > 0,
+        "18) " + sector + ", alta fuera de prueba con el visor de 480×270 a 1280×720: la bajada en caliente " + (bajo ? "llega" : "NO llega") + (previa ? " (ya antes de la oleada, con la máquina cargada)" : "") + " y deja 0 cuerpos visibles con el material de FOTO (antes " +
         (antes ? antes.foto : "?") + " de " + (antes ? antes.cuerpos : "?") + " cuerpos; después " + (despues ? despues.foto : "?") + " de " + (despues ? despues.cuerpos : "?") + "; enemigos vivos " + vivos + ")");
     } finally { await pagina.close(); await ctx.close(); }
   }

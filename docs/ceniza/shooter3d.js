@@ -2787,13 +2787,16 @@
   // y las balas, con su «claro», conservan el 3:1 de D7); co = radio de la corona del núcleo en F3 (rayos también sobre
   // la jaula, cortados por sus barrotes); gu = umbral del patrón angular (0,54 si no está); sc = 1: la franja «sup» deja
   // libre el centro en apaisado (S1: la luz de la bóveda se ve; el HUD de las esquinas conserva su fondo).
+  // Decisión de la tanda 1 (A2 del juicio r5): F3 vuelve a la ganancia de rayos y al techo de r4 (ru 18, tl 0,34). Con
+  // ru 200 y tl 2,0 la corona aclaraba el aire delante del Coloso y D7 caía al 88–90 % en las balas a 10–16 m; la corona
+  // sigue solo en el aire (r5) y el núcleo conserva su contraste (6,9 frente a la jaula). Corona con haces: pendiente (M5).
   const ARTE_FOTO = congelar({
     S1: { ev: 0, bloom: 0.08, rayos: [0xdce9f2, 0.28], aire: [0xdce9f2, 0], anam: [0xdce9f2, 0.06], lut: [0x1c2a36, 0xeef4f8, 0.88, 1.08, 0.15], vin: 0.20, inf: 0, rim: [0xdce9f2, 0], tapado: 0, ru: [0.6, 160, 1], sup: 0.15, sc: 1, go: 1, de: 0.985, gu: 0.5 },
     S2: { ev: 0, bloom: 0.14, rayos: [0xffd9a6, 0.28], aire: [0xffd9a6, 0], anam: [0xffb347, 0.08], lut: [0x1e1a24, 0xffd9a0, 1.02, 1.12, 0], vin: 0.26, inf: 0, rim: [0xffb866, 0], tapado: 0, ru: [1.2, 1.0, 0], sup: 0.15, go: 0.7, de: 0.95 },
     S3: { ev: 0, bloom: 0.16, rayos: [0xff9a5c, 0.40], aire: [0xff9a5c, 0.08], anam: [0xff9a5c, 0.10], lut: [0x2a1610, 0xffe2c0, 1.0, 1.05, 0], vin: 0.30, inf: 0, rim: [0xffb07a, 0], tapado: 0, ru: [0.2, 48, 1], sup: 0, cu: 0.62, bu: 1.35, go: 1, de: 0.99 },
     F1: { ev: 0, bloom: 0.18, rayos: [0xffd0a0, 0.50], aire: [0xff8a5c, 0.06], anam: [0xff6a3a, 0.10], lut: [0x2a1a22, 0xffb48a, 0.95, 1.15, 0], vin: 0.28, inf: 0.10, rim: [0xff9a6c, 0.55], tapado: 0, ru: [0.55, 300, 0], sup: 0, go: 1, de: 0.985, tl: 0.55, tw: 0.08 },
     F2: { ev: 0, bloom: 0.18, rayos: [0xffc890, 0.40], aire: [0xff8a5c, 0.35], anam: [0xff6a3a, 0.10], lut: [0x24121a, 0xff9a6c, 1.05, 1.2, 0], vin: 0.28, inf: 0.10, rim: [0xff7a40, 0.55], tapado: 0.6, ru: [0.55, 240, 0], sup: 0, go: 1, de: 0.985, tl: 0.55, tw: 0.08 },
-    F3: { ev: 0.15, bloom: 0.25, rayos: [0xffb070, 0.9], aire: [0xffb070, 0.35], anam: [0xff6a3a, 0.10], lut: [0x2e1a14, 0xffd58a, 1.1, 1.15, 0], vin: 0.28, inf: 0.10, rim: [0xff9a6c, 0.55], tapado: 0.3, ru: [1.2, 200, 0], sup: 0, go: 1, de: 0.975, tl: 2.0, tw: 0.2, tr: 0.15, co: 0.36 },
+    F3: { ev: 0.15, bloom: 0.25, rayos: [0xffb070, 0.9], aire: [0xffb070, 0.35], anam: [0xff6a3a, 0.10], lut: [0x2e1a14, 0xffd58a, 1.1, 1.15, 0], vin: 0.28, inf: 0.10, rim: [0xff9a6c, 0.55], tapado: 0.3, ru: [1.2, 18, 0], sup: 0, go: 1, de: 0.975, tl: 0.34, co: 0.36 },
     VIC: { ev: 0, bloom: 0.15, rayos: [0xff8a5c, 0.25], aire: [0xff8a5c, 0.25], anam: [0xff6a3a, 0.06], lut: [0x3a2e30, 0xe8d8c4, 0.6, 0.95, 0], vin: 0.30, inf: 0.10, rim: [0xff9a6c, 0.35], tapado: 0.3, ru: [0.55, 80, 0], sup: 0, go: 1, de: 0.985, tl: 0.45, tw: 0.1 },
   });
 

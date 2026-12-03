@@ -3292,8 +3292,12 @@
         volver.addEventListener("click", () => motor.ponerPausa(true));
         rotulo3d.appendChild(volver);
         host3d.appendChild(rotulo3d);
-        // Ronda 4 (b del jugador): mientras se descarga, el foco va al «Volver» del rótulo y no se queda en <body>.
-        volver.focus({ preventScroll: true });
+        // Ronda 4 (b del jugador): mientras se descarga, el foco no se queda en <body>. Decisión de la tanda 1 (M1 del
+        // juicio r5): va al propio rótulo (tabindex −1), no a «Volver», que queda a un Tab: la repetición de la tecla que
+        // pidió la 3D (Espacio o Intro) ya no cancela la entrada. Esc sigue cancelando.
+        rotulo3d.setAttribute("tabindex", "-1");
+        rotulo3d.style.outline = "none";
+        rotulo3d.focus({ preventScroll: true });
       } else rotulo3d.firstChild.textContent = texto;
     };
     ui.refrescarPanel = () => {
