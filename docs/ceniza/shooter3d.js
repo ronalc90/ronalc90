@@ -907,6 +907,7 @@
       // que entra» desde arriba aunque las puertas tapen el portal del fondo.
       // Ronda 3 (M2): con una puerta cerrada por delante, la fuente es su membrana (puertas: y del centro de la luz).
       grupo: grupo, puertas: puertas, halos: halos, fuente: { adelante: 16, y: H + B + 0.3, disco: 0.3, puertas: 3.4 },
+      fx: mats.fx ? fxDatosS1(n) : null,   // tanda 2: haces, calcas y ambiente (datos planos; solo con FX)
       particulas: [
         { n: 250, color: 0xd8e2ea, alfa: 0.7, tam: 0.07, vel: -0.35, vol: { x0: -7.2, x1: 7.2, y0: 0, y1: 8.5, z0: zFin, z1: zIni } },
         { n: 130, color: 0xc2bab2, alfa: 0.5, tam: 0.09, vel: -0.25, vol: { x0: -7.2, x1: 7.2, y0: 0, y1: 8.5, z0: zFin, z1: zIni } },
@@ -1087,7 +1088,7 @@
         if (hdr) return 4 - 2.6 * sat01(Math.hypot(p.x - x, p.z - z) / 0.54);   // factor HDR (crearFusion)
       });
       halos.push(fundida ? { p: [x, 4.9, z], color: 0xffb347, tam: 0.9, brillo: 0.2, pulso: 0.15 } : { p: [x, 4.9, z], color: 0xffb347, tam: 1.3, brillo: 0.7 });
-      if (alta && !fundida) {
+      if (alta && !fundida && !mats.fx) {   // con FX, el cono y el charco van en matHaz y en las calcas (T2.1, T2.2)
         // Cono de luz en dos capas, fundido arriba, abajo y hacia el contorno (sin bordes duros).
         for (const q of [[0.5, 1.7, 0.07, 8], [0.3, 1.0, 0.08, 6]]) {
           luz.poner(new THREE.CylinderGeometry(q[0], q[1], 4.6, q[3], 3, true), matPieza(x, 2.65, z), function (c, p, nn) {
@@ -1096,7 +1097,7 @@
           });
         }
       }
-      if (alta && !fundida) {
+      if (alta && !fundida && !mats.fx) {
         luz.poner(new THREE.CircleGeometry(2.1, 10), matPieza(x, 0.02, z, -Math.PI / 2, 0, 0), function (c, p) {
           c.setHex(hdr ? SODIO_FOTO : 0xffb347).multiplyScalar(0.1 * (1 - suave(0.2, 2.1, Math.hypot(p.x - x, p.z - z))));
         });
@@ -1122,7 +1123,7 @@
       soldaduras.push(z); obra.poner(new THREE.BoxGeometry(2.6, 0.18, 0.18), matPieza(-6.2, 4.4, z), cercha);
       obra.poner(new THREE.BoxGeometry(0.12, 0.6, 0.12), matPieza(-5.0, 4.05, z), cercha);
       obra.poner(new THREE.BoxGeometry(0.26, 0.24, 0.3), matPieza(-5.0, 3.68, z), pintarArista(0x2a2420, 0x9a7a54, [0, -1, 0.4], 1));
-      halos.push({ p: [-5.0, 3.5, z], color: 0xfff0d0, tam: 0.9, brillo: 0.8, pulso: 2.3 });
+      if (!mats.fx) halos.push({ p: [-5.0, 3.5, z], color: 0xfff0d0, tam: 0.9, brillo: 0.8, pulso: 2.3 });   // con FX: arco con ráfagas (T2.4)
     }
 
     // Puertas: persiana de lamas de valor medio-claro sin brillo propio; frontón con baliza.
@@ -1185,7 +1186,7 @@
     grupo.add(cintaMalla);
     const mm = manchas.malla(mats.velo);
     if (mm) { mm.renderOrder = 2; grupo.add(mm); }
-    if (alta) grupo.add(luz.malla(mats.aditivo));
+    if (alta) { const lzm = luz.malla(mats.aditivo); if (lzm) grupo.add(lzm); }   // con FX, vacía (conos y charcos en FX)
     if (hdr) {
       grupo.add(em.malla(mats.emisivo));
       // Cielo de atardecer sobre el lucernario: la fuente de las láminas de luz de S2 (sin niebla).
@@ -1202,7 +1203,7 @@
       return { n: 26, color: 0xffe6c0, alfa: 0, tam: 0.05, vel: -2.4, vol: { x0: -5.3, x1: -4.7, y0: 0.05, y1: 3.5, z0: z - 0.3, z1: z + 0.3 } };
     });
     return {
-      grupo: grupo, puertas: puertas, halos: halos, fuente: { adelante: 30, y: HL + 1.2, disco: 0.2 },
+      grupo: grupo, puertas: puertas, halos: halos, fuente: { adelante: 30, y: HL + 1.2, disco: 0.2 }, fx: mats.fx ? fxDatosS2(n) : null,
       particulas: [{ n: 230, color: 0xb8a890, alfa: 0.5, tam: 0.07, vel: -0.12, vol: { x0: -7.2, x1: 7.2, y0: 0, y1: 9, z0: zFin, z1: zIni } }].concat(chispas),
       animar: function (t) { cintaMalla.position.z = (t * 0.35) % 4.4; },
     };
@@ -1484,6 +1485,7 @@
     lm.renderOrder = 1; grupo.add(lm); if (alta) grupo.add(luz.malla(mats.aditivo));
     return {
       grupo: grupo, puertas: puertas, halos: halos, fuente: { p: [1.9, YO - 0.4, zV], disco: 0.22, techo: 2, abertura: { c: [0, YO, zV], r: [XO, 2.6] } },
+      fx: mats.fx ? fxDatosS3(n) : null,
       particulas: [
         { n: 240, color: 0xff8a4c, alfa: 0, tam: 0.06, vel: 0.35, vol: { x0: -7.2, x1: 7.2, y0: 0, y1: HT, z0: zFin, z1: zIni } },
         { n: 40, color: 0xffb07a, alfa: 0.22, tam: 0.22, vel: 0.45, vol: { x0: -3.0, x1: -1.8, y0: 3.4, y1: 6.2, z0: zA - 0.8, z1: zA + 0.4 } },
@@ -1735,6 +1737,7 @@
     if (lm) { lm.renderOrder = 1; grupo.add(lm); }
     return {
       grupo: grupo, puertas: [], halos: halos, cielo: alta ? cieloArena : null, fuente: { dir: P.sol.slice(), disco: 0.3, techo: 2 },
+      fx: mats.fx ? fxDatosArena(solDir.toArray()) : null,
       particulas: [
         { n: 380, color: 0xcdb6a4, alfa: 0.4, tam: 0.1, vel: -0.3, vol: { radio: 30, y0: 0, y1: 12 } },
         { n: 160, color: 0xff8a4c, alfa: 0, tam: 0.07, vel: 0.5, vol: { radio: 30, y0: 0, y1: 12 } },
@@ -3384,6 +3387,7 @@
         if (sombra && o.sombra) pintarSombra(escena);
         uCompo.uSombraOn.value = sombra && o.sombra ? 1 : 0;
         renderer.setRenderTarget(rtEscena); renderer.render(escena, camara);
+        if (o.fx) o.fx();   // tanda 2: pases P0b (FX) y P0d (balas y telégrafos) en rtEscena
         // Bloom: prefiltro, bajada y subida.
         uPre.tSrc.value = rtEscena.texture; uPre.uTexel.value.set(1 / W, 1 / H); uPre.uUmbral.value = actual.bu; pasar(matPre, bloom[0]);
         for (let i = 1; i < NIVELES; i++) { uBaja.tSrc.value = bloom[i - 1].texture; uBaja.uTexel.value.set(1 / bloom[i - 1].width, 1 / bloom[i - 1].height); pasar(matBaja, bloom[i]); }
@@ -3598,6 +3602,932 @@
     };
   }
 
+  // ---------------------------------------------------------------- FX (tanda 2: partículas y atmósfera)
+  // Motor de partículas GPU sin estado (wow T2.0): un quad instanciado por pool; la posición es analítica en el sombreador
+  // de vértices (p = p0 + v·(1 − e^(−k·a))/k + ½·g·a², rebote en y = 0, viento con ráfagas integradas), así que la imagen
+  // es función del tiempo de simulación y de la cámara: step(10) y diez step(1) dan lo mismo. Dos familias:
+  //  · cíclicas (ambiente, soldaduras, remolinos, vórtice): cada instancia renace en su ciclo con semilla hash(semilla,
+  //    ciclo); nacen ya en régimen estacionario (precalentado exacto) y no cuestan CPU;
+  //  · de evento (anillo de memoria fija): la CPU escribe la instancia con su t0 de simulación (puertas, tanda 3: combate).
+  // Más haces de escena (T2.1), calcas de luz y láminas de aire (T2.2, T2.7), puertas vivas (T2.9) y el diagnóstico.
+  // Nunca llama al azar de la lógica: lo visual usa crearRng con semillas propias y hash32. Solo existe con renderer y
+  // calidad alta (en baja y en node es null).
+  const FX_TIPO = congelar({ disco: 0, chispa: 1, brasa: 2, copo: 3, esquirla: 4, anillo: 5, halo: 6, humo: 7, papel: 8, serpentina: 9 });
+  const FX_MODO = congelar({ evento: 0, caja: 1, cono: 2, rafaga: 3, remolino: 4, vortice: 5, estatico: 6, anular: 7, segmento: 8 });
+  // Banderas (aY.w): 1 rebote · 2 sin niebla · 4 se aparta del Coloso (oscuro detrás del gigante, D7) · 8 rasante (lejos
+  // del jugador y de la caja del Coloso) · 16 solo en F2 · 32 envoltura alrededor de la cámara · 64 rampa de chispa ·
+  // 128 fase de Henyey-Greenstein hacia la clave · 256 centelleo especular (escarcha, tope 0,9) · 512 parpadeo de arco ·
+  // 1024 frente de ráfaga (spindrift de S1).
+  const FX_BANDERA = congelar({ rebote: 1, sinNiebla: 2, coloso: 4, rasante: 8, f2: 16, envolver: 32, rampa: 64, hg: 128, centelleo: 256, arco: 512, frente: 1024 });
+  const FX_CAPACIDAD = congelar({ aditivo: 24576, humo: 4096 });
+
+  function hash32(a, b, c, d, e) {
+    let h = 0x9e3779b1 ^ (a | 0);
+    for (const v of [b, c, d, e]) { h = Math.imul(h ^ ((v | 0) >>> 0), 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16; }
+    return h >>> 0;
+  }
+
+  // Ruido de valor periódico 128² con gradiente (humo iluminado): R = fbm, G y B = derivadas. Determinista.
+  function texturaRuidoFx() {
+    const N = 128, f = fbm(N, 8, 4, 0x5e70);
+    const d = new Uint8Array(N * N * 4);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const i = y * N + x, gx = f[y * N + ((x + 1) % N)] - f[y * N + ((x + N - 1) % N)], gy = f[((y + 1) % N) * N + x] - f[((y + N - 1) % N) * N + x];
+      d[i * 4] = Math.round(255 * f[i]); d[i * 4 + 1] = Math.round(255 * sat01(0.5 + gx * 4)); d[i * 4 + 2] = Math.round(255 * sat01(0.5 + gy * 4)); d[i * 4 + 3] = 255;
+    }
+    const t = new THREE.DataTexture(d, N, N); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter;
+    t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true;
+    return t;
+  }
+
+  const GLSL_FX_COMUN = [
+    "float h11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }",
+    "vec3 h31(float p) { vec3 p3 = fract(vec3(p) * vec3(0.1031, 0.1030, 0.0973)); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.xxy + p3.yzz) * p3.zyx); }",
+    "float hv3(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }",
+    "float ruido3(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);",
+    "  return mix(mix(mix(hv3(i), hv3(i + vec3(1, 0, 0)), f.x), mix(hv3(i + vec3(0, 1, 0)), hv3(i + vec3(1, 1, 0)), f.x), f.y),",
+    "             mix(mix(hv3(i + vec3(0, 0, 1)), hv3(i + vec3(1, 0, 1)), f.x), mix(hv3(i + vec3(0, 1, 1)), hv3(i + vec3(1, 1, 1)), f.x), f.y), f.z); }",
+    "float bit(float f, float b) { return mod(floor(f / b + 0.001), 2.0); }",
+    "float profLineal(float d, float n, float f) { float z = d * 2.0 - 1.0; return 2.0 * n * f / (f + n - z * (f - n)); }",
+  ].join("\n");
+
+  const VS_PARTICULA = [
+    GLSL_FX_COMUN,
+    "uniform float uT; uniform float uReducir; uniform vec3 uViento; uniform float uRafaga; uniform float uF2; uniform float uVortice; uniform vec2 uF2t;",
+    "uniform vec3 uNucleo; uniform vec4 uHazA[8]; uniform vec4 uHazB[8]; uniform int uNHaces; uniform float uHazK;",
+    "uniform vec2 uClaros[8]; uniform int uNClaros; uniform vec3 uJugador; uniform vec4 uColoso; uniform vec4 uColosoV; uniform vec2 uEnvoltura;",
+    "uniform vec3 uLuzDir; uniform float uHG; uniform vec2 uNiebla;",
+    "attribute vec4 aP; attribute vec4 aV; attribute vec4 aW; attribute vec4 aF; attribute vec4 aS; attribute vec4 aC; attribute vec4 aX; attribute vec4 aY;",
+    "varying vec4 vCol; varying vec2 vUv; varying float vTipo; varying float vProf; varying float vSem; varying float vNiebla; varying float vGiro;",
+    "float G(float t) { return 0.5 * t - 0.4775 * sin(1.0472 * t); }",   // ∫ de la ráfaga 0,5 − 0,5·cos(2πt/6)
+    // Viento ×2,5 durante F2 (de uF2t.x a uF2t.y, rampas de 0,7 s): se integra en el tiempo, así que la partícula acelera
+    // sin saltos y la posición sigue siendo función de uT.
+    "float R(float x) { return x <= 0.0 ? 0.0 : x < 0.7 ? x * x / 1.4 : x - 0.35; }",
+    "float Fv(float t) { return t + 1.5 * (R(t - uF2t.x) - R(t - uF2t.y)); }",
+    "vec3 posEn(float a, vec3 p0, vec3 v, vec3 r3, float modo) {",
+    "  float vida = aV.w, fr = clamp(a / vida, 0.0, 1.0);",
+    "  if (modo > 3.5 && modo < 4.5) {",   // remolino: hélice que sube
+    "    float w = uReducir > 0.5 ? min(aX.z, 0.1) : aX.z;",
+    "    float th = 6.2832 * r3.x + w * uT + 1.5 * fr, rad = aX.x * (0.18 + 0.82 * fr) * (0.7 + 0.6 * r3.y);",
+    "    return aP.xyz + vec3(cos(th) * rad, fr * aX.y, sin(th) * rad);",
+    "  }",
+    "  if (modo > 4.5 && modo < 5.5) {",   // vórtice de F3: espiral hacia el núcleo que muere a r ≥ 1,5 m
+    "    float w = uReducir > 0.5 ? 0.1 : aX.z;",
+    "    float rad = mix(aX.x, 1.5, fr * fr), th = 6.2832 * r3.x + w * a * (1.0 + 2.0 * fr);",
+    "    return uNucleo + vec3(cos(th) * rad, (r3.y * 2.0 - 1.0) * aX.y * (1.0 - fr * 0.7), sin(th) * rad * 0.6 + 1.0);",
+    "  }",
+    "  if (modo > 5.5 && modo < 6.5) return p0;",
+    "  float g = aF.x, dr = aF.y;",
+    "  vec3 d = dr > 0.0 ? v * (1.0 - exp(-dr * a)) / dr : v * a;",
+    "  d.y -= 0.5 * g * a * a;",
+    "  if (bit(aY.w, 1.0) > 0.5 && g > 0.0 && p0.y + d.y < 0.0) {",   // rebote analítico (vertical sin arrastre)
+    "    float th = (v.y + sqrt(max(v.y * v.y + 2.0 * g * p0.y, 0.0))) / g, vy2 = 0.35 * (g * th - v.y), b = a - th;",
+    "    d.y = max(vy2 * b - 0.5 * g * b * b, 0.0) - p0.y;",
+    "  }",
+    "  vec3 p = p0 + d;",
+    "  if (aY.x > 0.0) p += aY.x * (uViento * (Fv(uT) - Fv(uT - a)) + uRafaga * normalize(uViento + vec3(1e-4, 0.0, 0.0)) * 2.2 * (G(clamp(uT, uF2t.x, uF2t.y)) - G(clamp(uT - a, uF2t.x, uF2t.y))));",
+    "  if (aF.z > 0.0) { float s = aF.w * 6.2832, tt = uT;",
+    "    p += aF.z * vec3(sin(tt * 1.3 + s) + 0.5 * sin(tt * 2.7 + s * 1.7), 0.35 * sin(tt * 1.9 + s * 2.3), cos(tt * 1.1 + s * 0.7) + 0.5 * sin(tt * 3.1 + s)); }",
+    "  return p;",
+    "}",
+    "void main() {",
+    "  float modo = aS.w, tipo = aS.z, vida = aV.w, sem = aF.w, k = 0.0, a; vec3 r3, p0 = aP.xyz, v = aV.xyz; float brillo = 1.0;",
+    "  if (modo < 0.5) { a = uT - aP.w; r3 = h31(sem); }",
+    "  else if (modo > 2.5 && modo < 3.5) {",   // ráfaga cíclica (soldadura, lámpara rota): periodo aX.x, ranura aX.z
+    "    float c = (uT + aP.w * aX.x - aX.z) / aX.x; k = floor(c); a = fract(c) * aX.x; r3 = h31(sem * 7.13 + k * 1.731);",
+    "    v = aV.xyz + (r3 * 2.0 - 1.0) * aW.xyz; float s2 = h11(sem * 3.1 + k * 0.77); v *= 0.6 + 0.8 * s2;",
+    "  } else if (modo > 5.5 && modo < 6.5) { a = 0.5 * vida; r3 = h31(sem); }",
+    "  else {",
+    "    float per = vida * (1.0 + aW.w), c = uT / per + aP.w; k = floor(c); a = fract(c) * per; r3 = h31(sem * 7.13 + k * 1.731);",
+    "    vec3 r4 = h31(sem * 3.77 + k * 2.913);",
+    "    if (modo < 1.5) { p0 = aP.xyz + (r3 * 2.0 - 1.0) * aX.xyz; v = aV.xyz + (r4 * 2.0 - 1.0) * aW.xyz; }",
+    "    else if (modo < 2.5) {",   // cono (de arriba abajo): radio arriba aX.z, abajo aX.x, alto aX.y
+    "      float u = r3.y, R = mix(aX.z, aX.x, u), rr = sqrt(r3.x), an = 6.2832 * r3.z;",
+    "      p0 = aP.xyz + vec3(cos(an) * rr * R, -u * aX.y, sin(an) * rr * R); brillo = (1.0 - rr) * (1.0 - rr) * 2.2 + 0.08;",
+    "      v = aV.xyz + (r4 * 2.0 - 1.0) * aW.xyz;",
+    "    } else if (modo > 6.5 && modo < 7.5) {",   // anular: r en [aX.x, aX.y], alto aX.z
+    "      float rad = sqrt(mix(aX.x * aX.x, aX.y * aX.y, r3.x)), an = 6.2832 * r3.y;",
+    "      p0 = aP.xyz + vec3(cos(an) * rad, r3.z * aX.z, sin(an) * rad); v = aV.xyz + (r4 * 2.0 - 1.0) * aW.xyz;",
+    "    } else if (modo > 7.5) {",   // segmento: a lo largo de aX.xyz, con ancho aX.w en z
+    "      p0 = aP.xyz + aX.xyz * r3.x + vec3((r3.y * 2.0 - 1.0) * 0.12, 0.0, (r3.z * 2.0 - 1.0) * aX.w); v = aV.xyz + (r4 * 2.0 - 1.0) * aW.xyz;",
+    "    }",
+    "  }",
+    "  vSem = fract(sem * 0.618 + k * 0.137); vGiro = 0.0;",
+    "  float vivo = (a >= 0.0 && a <= vida) ? 1.0 : 0.0;",
+    "  vec3 p = posEn(a, p0, v, r3, modo);",
+    "  float ent = tipo > 0.5 && tipo < 1.5 ? 0.01 : min(0.35, 0.18 * vida);",
+    "  float env = modo > 5.5 && modo < 6.5 ? 1.0 : smoothstep(0.0, ent, a) * (1.0 - smoothstep(0.72 * vida, vida, a));",
+    "  vec3 col = aC.rgb * brillo; float al = aC.a * env;",
+    "  float fl = aY.w;",
+    "  if (bit(fl, 32.0) > 0.5) {",   // envoltura alrededor de la cámara (densidad cerca del jugador)
+    "    float L = uEnvoltura.x, dz = mod(p.z - cameraPosition.z + 0.5 * L, L) - 0.5 * L; p.z = cameraPosition.z + dz;",
+    "    al *= 1.0 - smoothstep(0.36 * L, 0.5 * L, abs(dz));",
+    "    if (uEnvoltura.y > 0.0) { float Lx = uEnvoltura.y, dx = mod(p.x - cameraPosition.x + 0.5 * Lx, Lx) - 0.5 * Lx; p.x = cameraPosition.x + dx; al *= 1.0 - smoothstep(0.36 * Lx, 0.5 * Lx, abs(dx)); }",
+    "  }",
+    "  if (tipo > 1.5 && tipo < 2.5) col *= uReducir > 0.5 ? 0.8 : 0.62 + 0.38 * sin(6.2832 * (2.0 + 4.0 * h11(sem * 9.1)) * uT + sem * 40.0);",   // brasa: 2–6 Hz
+    "  if (bit(fl, 64.0) > 0.5) { float t = clamp(a / vida, 0.0, 1.0);",   // rampa de chispa: blanco → #ffe6a8 → #ff9a3c → #7a2a10
+    "    vec3 r = t < 0.22 ? mix(vec3(3.0), vec3(1.6, 1.25, 0.62), t / 0.22) : t < 0.55 ? mix(vec3(1.6, 1.25, 0.62), vec3(1.0, 0.33, 0.045), (t - 0.22) / 0.33) : mix(vec3(1.0, 0.33, 0.045), vec3(0.19, 0.023, 0.005), (t - 0.55) / 0.45);",
+    "    col *= r; }",
+    "  if (modo > 5.5 && modo < 6.5) {",   // estático: pulso, ráfaga y parpadeo de arco
+    "    if (aF.z > 0.0) col *= uReducir > 0.5 && aF.z > 2.0 ? 0.62 : 0.62 + 0.38 * sin(uT * 6.2832 * aF.z + p.x * 1.7 + p.z * 0.9);",
+    "    if (aX.x > 0.0) al *= mod(uT + aX.z, aX.x) < aX.y ? 1.0 : 0.0;",
+    "    if (bit(fl, 512.0) > 0.5) col *= uReducir > 0.5 ? 0.75 : 0.45 + 0.55 * h11(floor(uT * 30.0) + sem * 13.0);",
+    "  }",
+    "  if (aY.y > 0.0 && uNHaces > 0) {",   // el polvo se enciende dentro de los haces (uHaces)
+    "    float luz = 0.0;",
+    "    for (int i = 0; i < 8; i++) { if (i >= uNHaces) break;",
+    "      vec3 A = uHazA[i].xyz, B = uHazB[i].xyz, ab = B - A; float t = clamp(dot(p - A, ab) / dot(ab, ab), 0.0, 1.0);",
+    "      float R = mix(uHazA[i].w, uHazB[i].w, t), dd = length(p - A - ab * t);",
+    "      luz = max(luz, (1.0 - smoothstep(0.45 * R, R, dd)) * smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.9, 1.0, t)));",
+    "    }",
+    "    float hg = 1.0;",
+    "    if (bit(fl, 128.0) > 0.5) { float ct = dot(uLuzDir, normalize(cameraPosition - p)), g2 = uHG * uHG; hg = clamp((1.0 - g2) / pow(1.0 + g2 - 2.0 * uHG * ct, 1.5), 0.2, 4.0); }",
+    "    luz *= aY.y * uHazK;",
+    "    col *= 1.0 + 3.0 * luz * hg; al *= mix(1.0, 1.5, clamp(luz, 0.0, 1.0));",
+    "  }",
+    "  if (aY.z > 0.0) { float f = 1.0; for (int i = 0; i < 8; i++) { if (i >= uNClaros) break; f *= smoothstep(0.6, 1.3, distance(p.xz, uClaros[i])); } al *= mix(1.0, f, aY.z); }",
+    "  if (bit(fl, 8.0) > 0.5) { al *= smoothstep(6.0, 8.0, distance(p.xz, uJugador.xz)); if (uColoso.w > 0.0) al *= smoothstep(uColoso.z, uColoso.z + 2.0, distance(p.xz, uColoso.xy)); }",
+
+    "  if (bit(fl, 16.0) > 0.5) al *= uF2;",
+    // Frente de ráfaga del spindrift de S1: un frente gaussiano que avanza por z a 6 m/s, uno cada 7 s (42 m).
+    "  if (bit(fl, 1024.0) > 0.5) { float f = mod(p.z + (uReducir > 0.5 ? 0.0 : uT * 6.0), 42.0) - 21.0; al *= 0.3 + 0.7 * exp(-f * f / 18.0); }",
+    "  if (modo > 4.5 && modo < 5.5) al *= uVortice;",
+    "  float tam = mix(aS.x, aS.y, clamp(a / vida, 0.0, 1.0));",
+    "  vec4 mv = modelViewMatrix * vec4(p, 1.0); float dist = max(0.05, -mv.z);",
+    // Nada oscuro (ni claro) delante o detrás del Coloso en pantalla (D7): se apartan de su caja vista desde la cámara.
+    "  if (bit(fl, 4.0) > 0.5 && uColosoV.w > 0.0 && uColosoV.z < 0.0) {",
+    "    vec2 d = (mv.xy / dist - uColosoV.xy / -uColosoV.z) * vec2(1.0, 0.75); float r = uColosoV.w / -uColosoV.z;",
+    "    al *= smoothstep(0.9 * r, 1.4 * r, length(d));",
+    "  }",
+    "  tam = min(tam, 0.36 * dist / projectionMatrix[1][1]);",   // ≤ 18 % del alto de la pantalla (wow §2.7)
+    "  al *= smoothstep(0.8, 2.5, dist);",   // cerca de la cámara se desvanece
+    "  vec2 q = position.xy; vec3 vp;",
+    "  if (tipo > 0.5 && tipo < 1.5 || tipo > 8.5) {",   // chispa o serpentina: cinta entre p(a) y p(a − τ)
+    "    vec3 pb = posEn(max(a - aX.w, 0.0), p0, v, r3, modo);",
+    "    if (bit(fl, 32.0) > 0.5) pb += p - posEn(a, p0, v, r3, modo);",
+    "    vec3 va = mv.xyz, vb = (modelViewMatrix * vec4(pb, 1.0)).xyz, eje = va - vb;",
+    "    if (length(eje) < 1e-4) eje = vec3(0.0, 1e-3, 0.0);",
+    "    vec3 lado = normalize(cross(va, eje)) * tam * 0.5; float t = q.y * 0.5 + 0.5;",   // va × eje: la cara mira a la cámara
+    "    vp = mix(vb, va, t) + lado * q.x + normalize(eje) * tam * 0.5 * q.y; vUv = vec2(q.x, t);",
+    "  } else {",
+    "    float giro = 0.0;",
+    "    float vg = tipo > 7.5 ? 0.63 : 1.5 + 3.0 * r3.x;",   // papel a 0,1 Hz
+    "    if (tipo > 2.5 && tipo < 4.5 || tipo > 7.5) giro = sem * 6.2832 + a * vg * (r3.y > 0.5 ? 1.0 : -1.0);",
+    "    vec2 qq = vec2(q.x * cos(giro) - q.y * sin(giro), q.x * sin(giro) + q.y * cos(giro));",
+    "    if (tipo > 7.5) qq.y *= 0.3 + 0.7 * abs(cos(a * 0.63 + sem * 9.0));",   // papel: se ve de canto al girar
+    "    vp = mv.xyz + vec3(qq * tam * 0.5, 0.0); vUv = q; vGiro = giro;",
+    "  }",
+    "  if (bit(fl, 256.0) > 0.5) {",   // centelleo de la escarcha: lóbulo especular con tope 0,9 lineal
+    "    vec3 n = normalize(h31(sem * 5.3 + floor(uT * 0.7 + sem)) * 2.0 - 1.0); vec3 V = normalize(cameraPosition - p);",
+    "    float sp = pow(max(dot(n, normalize(V + uLuzDir * -1.0)), 0.0), 30.0); col = min(col + vec3(0.9) * sp, vec3(0.9));",
+    "  }",
+    "  vNiebla = bit(fl, 2.0) > 0.5 ? 0.0 : clamp((dist - uNiebla.x) / (uNiebla.y - uNiebla.x), 0.0, 1.0);",
+    "  vCol = vec4(col, al); vTipo = tipo; vProf = dist;",
+    "  gl_Position = vivo * al > 0.002 ? projectionMatrix * vec4(vp, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);",
+    "}",
+  ].join("\n");
+
+  const FS_PARTICULA = [
+    GLSL_FX_COMUN,
+    "uniform sampler2D tRuido; uniform sampler2D tProf; uniform float uSuave; uniform vec2 uInvRes; uniform float uCerca; uniform float uLejos;",
+    "uniform vec3 uNieblaCol; uniform vec3 uCieloCol; uniform vec3 uSueloCol; uniform vec3 uLuzV; uniform float uPremult;",
+    "varying vec4 vCol; varying vec2 vUv; varying float vTipo; varying float vProf; varying float vSem; varying float vNiebla; varying float vGiro;",
+    "void main() {",
+    "  float d = length(vUv), m = 1.0; vec3 col = vCol.rgb; int t = int(vTipo + 0.5);",
+    "  if (t == 1 || t == 9) { m = exp(-vUv.x * vUv.x * 4.0) * smoothstep(0.0, 0.3, vUv.y) * mix(0.4, 1.0, vUv.y); if (t == 1) col *= 1.0 + exp(-vUv.x * vUv.x * 20.0); }",
+    "  else {",
+    "    if (d > 1.0) discard;",
+    "    if (t == 0) { m = 1.0 - smoothstep(0.0, 1.0, d); m *= m; }",
+    "    else if (t == 2) m = exp(-d * d * 6.0) * 1.2;",
+    "    else if (t == 3) { float an = atan(vUv.y, vUv.x); m = smoothstep(1.0, 0.15, d) * (0.55 + 0.45 * pow(abs(cos(an * 3.0)), 6.0)); }",
+    "    else if (t == 4) { vec2 u = vUv; m = 1.0 - smoothstep(0.75, 1.0, max(abs(u.x) * 1.73 + u.y, -u.y * 2.0)); }",
+    "    else if (t == 5) m = exp(-pow((d - 0.72) / 0.13, 2.0));",
+    "    else if (t == 6) m = pow(max(1.0 - d, 0.0), 2.2);",
+    "    else if (t == 8) { m = (1.0 - smoothstep(0.8, 0.95, abs(vUv.x))) * (1.0 - smoothstep(0.55, 0.7, abs(vUv.y))); col *= 0.75 + 0.25 * cos(vGiro * 2.0); }",
+    "    else if (t == 7) {",   // humo: ruido + pseudo-normal iluminada por la clave, con contraluz
+    "      vec4 n = texture2D(tRuido, vUv * 0.32 + vec2(vSem, vSem * 1.7));",
+    "      m = smoothstep(1.0, 0.25, d) * smoothstep(0.18, 0.72, n.r * 0.85 + (1.0 - d) * 0.55);",
+    "      vec3 N = normalize(vec3(vUv * 0.7 + (n.gb - 0.5) * 1.6, sqrt(max(1.0 - d * d, 0.05))));",
+    "      float l = 0.5 + 0.5 * dot(N, uLuzV), rim = pow(1.0 - N.z, 2.0) * max(0.0, -uLuzV.z);",
+    "      col *= mix(uSueloCol, uCieloCol, l) + uCieloCol * rim * 1.4;",
+    "    }",
+    "  }",
+    "  float al = vCol.a * m;",
+    "  if (uSuave > 0.5) { float zs = profLineal(texture2D(tProf, gl_FragCoord.xy * uInvRes).r, uCerca, uLejos); al *= clamp((zs - vProf) / (t == 7 ? 0.9 : 0.25), 0.0, 1.0); }",
+    "  if (al < 0.002) discard;",
+    "  if (uPremult > 0.5) { col = mix(col, uNieblaCol, vNiebla); gl_FragColor = vec4(col * al, al); }",
+    "  else gl_FragColor = vec4(col * al * (1.0 - vNiebla), 0.0);",
+    "  #include <colorspace_fragment>",
+    "}",
+  ].join("\n");
+
+  // Haces de escena (T2.1): hojas (planos) y conos/cilindros con atenuación a lo largo, borde por Fresnel, ruido 3D con
+  // uT y fundido por niebla. Las lámparas de S2 se mecen (±2°) y se agitan con las explosiones cercanas (uAgita).
+  const VS_HAZ = [
+    "uniform float uT; uniform float uReducir; uniform vec4 uAgita[4];",
+    "attribute vec4 aHaz; attribute vec4 aHaz2; attribute vec2 aBase; attribute vec3 color;",
+    "varying vec3 vN; varying vec3 vW; varying vec4 vH; varying vec4 vH2; varying vec3 vC; varying float vProf;",
+    "float mecer(vec2 base, float fase) {",
+    "  float m = uReducir > 0.5 ? 0.0 : 0.035 * sin(6.2832 * 0.23 * uT + fase);",
+    "  for (int i = 0; i < 4; i++) { float e = uT - uAgita[i].z; if (uAgita[i].w > 0.5 && e >= 0.0 && e < 2.5 && distance(base, uAgita[i].xy) < 10.0) m += (uReducir > 0.5 ? 0.25 : 1.0) * 0.09 * exp(-e * 1.6) * sin(e * 9.0); }",
+    "  return m;",
+    "}",
+    "void main() {",
+    "  vec3 p = position;",
+    "  if (aHaz.z > 1.5 && aHaz.z < 2.5) { float m = mecer(aBase, aHaz2.z); p.x += m * aHaz.x * aHaz2.x; p.z += 0.6 * m * aHaz.x * aHaz2.x * cos(aHaz2.z); }",
+    "  vN = normalize(normal); vW = p; vH = aHaz; vH2 = aHaz2; vC = color;",
+    "  vec4 mv = modelViewMatrix * vec4(p, 1.0); vProf = -mv.z; gl_Position = projectionMatrix * mv;",
+    "}",
+  ].join("\n");
+  const FS_HAZ = [
+    GLSL_FX_COMUN,
+    "uniform float uT; uniform float uReducir; uniform vec2 uNiebla; uniform sampler2D tProf; uniform float uSuave; uniform vec2 uInvRes;",
+    "uniform float uCerca; uniform float uLejos; uniform float uK;",
+    "varying vec3 vN; varying vec3 vW; varying vec4 vH; varying vec4 vH2; varying vec3 vC; varying float vProf;",
+    "float modulo(float m) {",
+    "  if (m > 0.5 && m < 1.5) return 0.85 + 0.15 * (0.5 + 0.5 * sin(6.2832 * 0.1 * uT));",   // S1: las grietas respiran
+    "  if (m > 3.5 && m < 4.5) return 0.9 + 0.1 * sin(6.2832 * 0.07 * uT);",   // S3: la ventana respira
+    "  return 1.0;",
+    "}",
+    "void main() {",
+    "  vec3 V = normalize(cameraPosition - vW); float fr = abs(dot(normalize(vN), V)), v = vH.x, a;",
+    "  if (vH.w < 0.5) a = pow(fr, 0.55) * exp(-vH.y * vH.y * 2.6) * smoothstep(0.0, 0.1, v) * pow(1.0 - v, 0.8);",   // hoja
+    "  else a = pow(fr, 1.7) * smoothstep(0.0, 0.05, v) * (1.0 - 0.55 * v) * (1.0 - smoothstep(0.8, 1.0, v));",   // cono
+    "  float t = uReducir > 0.5 ? 0.0 : uT;",
+    "  float n = ruido3(vW * 0.55 + vec3(0.13, -0.17, 0.07) * t) * 0.65 + ruido3(vW * 1.7 - vec3(0.0, 0.3, 0.1) * t) * 0.35;",
+    "  a *= 0.45 + 0.9 * n;",
+    "  if (vH2.w > 0.0 && abs(vW.x) < 5.0) a *= smoothstep(vH2.w, vH2.w + 0.6, vW.y);",   // fuera de la altura de vuelo en el carril
+    "  a *= modulo(vH.z) * smoothstep(1.0, 6.0, vProf) * (1.0 - clamp((vProf - uNiebla.x) / (uNiebla.y - uNiebla.x), 0.0, 1.0));",
+    "  if (uSuave > 0.5) { float zs = profLineal(texture2D(tProf, gl_FragCoord.xy * uInvRes).r, uCerca, uLejos); a *= clamp((zs - vProf) / 1.2, 0.0, 1.0); }",
+    "  gl_FragColor = vec4(vC * vH2.y * uK * a, 0.0);",
+    "  #include <colorspace_fragment>",
+    "}",
+  ].join("\n");
+
+  // Láminas: calcas de luz del suelo (T2.2), gobos con nubes, camino de luz, charco de soldadura, cortinas y láminas
+  // de polvo de la arena (T2.7), umbral oro de la puerta abierta y grietas de la membrana de S1 (T2.9).
+  const VS_LAMINA = [
+    "uniform float uT; uniform float uReducir; uniform vec4 uAgita[4];",
+    "attribute vec4 aL; attribute vec4 aL2; attribute vec2 aBase; attribute vec3 color;",
+    "varying vec2 vUv; varying vec3 vW; varying vec4 vL; varying vec4 vL2; varying vec3 vC; varying float vProf;",
+    "void main() {",
+    "  vec3 p = position;",
+    "  if (aL.z > 1.5 && aL.z < 2.5) {",   // charco de una lámpara que se mece
+    "    float m = uReducir > 0.5 ? 0.0 : 0.035 * sin(6.2832 * 0.23 * uT + aL2.x);",
+    "    for (int i = 0; i < 4; i++) { float e = uT - uAgita[i].z; if (uAgita[i].w > 0.5 && e >= 0.0 && e < 2.5 && distance(aBase, uAgita[i].xy) < 10.0) m += (uReducir > 0.5 ? 0.25 : 1.0) * 0.09 * exp(-e * 1.6) * sin(e * 9.0); }",
+    "    p.x += m * aL2.y; p.z += 0.6 * m * aL2.y * cos(aL2.x);",
+    "  }",
+    "  vUv = uv * 2.0 - 1.0; vW = p; vL = aL; vL2 = aL2; vC = color;",
+    "  vec4 mv = modelViewMatrix * vec4(p, 1.0); vProf = -mv.z; gl_Position = projectionMatrix * mv;",
+    "}",
+  ].join("\n");
+  const FS_LAMINA = [
+    GLSL_FX_COMUN,
+    "uniform float uT; uniform float uReducir; uniform vec2 uNiebla; uniform vec3 uNieblaCol; uniform float uPremult; uniform vec3 uJugador; uniform vec4 uColoso; uniform float uK;",
+    "varying vec2 vUv; varying vec3 vW; varying vec4 vL; varying vec4 vL2; varying vec3 vC; varying float vProf;",
+    "float ruido2(vec2 x) { return ruido3(vec3(x, 0.5)); }",
+    "void main() {",
+    "  int tipo = int(vL.x + 0.5); float a = 0.0, r = length(vUv), t = uT;",
+    "  if (tipo == 0) a = exp(-2.6 * r * r) * (1.0 - smoothstep(0.75, 1.0, r));",   // gaussiano sin borde (D7)
+    "  else if (tipo == 1) {",   // gobo del lucernario: franjas de luz de 0,4 m cada 4,4 m entre las correas, y nubes
+    "    float s = abs(fract((vW.z + vL2.z) / 4.4) - 0.5) * 4.4;",
+    "    a = smoothstep(1.0, 0.55, abs(vUv.x)) * smoothstep(1.0, 0.9, abs(vUv.y)) * mix(0.1, 1.0, 1.0 - smoothstep(0.14, 0.26, s));",
+    "    a *= 0.7 + 0.3 * smoothstep(0.25, 0.75, ruido2(vec2(t * 0.09 + vW.z * 0.035, 3.1)));",
+    "  } else if (tipo == 2) {",   // camino de luz de S3: más claro hacia la ventana y en rasante (Fresnel)
+    "    vec3 V = normalize(cameraPosition - vW); float f = pow(1.0 - abs(V.y), 2.0);",
+    "    a = exp(-vUv.x * vUv.x * 3.2) * smoothstep(1.0, 0.85, abs(vUv.y)) * mix(1.0, 0.45, vUv.y * 0.5 + 0.5) * (0.35 + 0.9 * f);",
+    "    a *= 0.85 + 0.15 * ruido2(vW.xz * 1.3);",
+    "  } else if (tipo == 3) {",   // cortina de ceniza (vertical): ruido que se desplaza en +x
+    "    float n = ruido2(vec2(vUv.x * 5.0 - (uReducir > 0.5 ? 0.0 : t * 0.4 / 14.0), vUv.y * 2.2)) * 0.6 + ruido2(vec2(vUv.x * 13.0 - (uReducir > 0.5 ? 0.0 : t * 0.4 / 5.0), vUv.y * 6.0)) * 0.4;",
+    "    a = mix(0.18, 0.10, vUv.y * 0.5 + 0.5) * smoothstep(1.0, 0.6, abs(vUv.x)) * smoothstep(-1.0, -0.6, vUv.y) * smoothstep(1.0, 0.3, vUv.y) * (0.35 + 1.2 * n);",
+    "  } else if (tipo == 4) {",   // lámina de polvo rasante (horizontal)
+    "    float n = ruido2(vec2(vW.x * 0.12 - (uReducir > 0.5 ? 0.0 : t * 0.05), vW.z * 0.2)) * 0.7 + ruido2(vW.xz * 0.6) * 0.3;",
+    "    a = 0.10 * smoothstep(1.0, 0.5, abs(vUv.x)) * smoothstep(1.0, 0.5, abs(vUv.y)) * (0.3 + 1.3 * n);",
+    "    a *= smoothstep(6.0, 9.0, distance(vW.xz, uJugador.xz)); if (uColoso.w > 0.0) a *= smoothstep(uColoso.z + 2.0, uColoso.z + 5.0, distance(vW.xz, uColoso.xy));",
+    "  } else if (tipo == 5) {",   // umbral oro de la puerta abierta (≤ 0,85: no florece)
+    "    float e = t - vL2.w; a = smoothstep(0.0, 0.6, e) * smoothstep(1.0, 0.75, abs(vUv.x)) * smoothstep(1.0, -0.9, vUv.y) * smoothstep(-1.0, -0.92, vUv.y);",
+    "  } else if (tipo == 6) {",   // grietas de la membrana de S1 que crecen en 0,3 s
+    "    float e = clamp((t - vL2.w) / 0.3, 0.0, 1.0); vec2 q = vUv * vec2(7.5, 4.0) + vec2(0.0, 0.0); vec2 c = floor(q * 1.4), f = fract(q * 1.4); float m1 = 9.0, m2 = 9.0;",
+    "    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 o = vec2(float(i), float(j)); vec2 h = vec2(hv3(vec3(c + o, 1.3)), hv3(vec3(c + o, 7.1))); float dd = length(o + h - f); if (dd < m1) { m2 = m1; m1 = dd; } else if (dd < m2) m2 = dd; }",
+    "    a = (1.0 - smoothstep(0.02, 0.07, m2 - m1)) * step(r, e * 1.6) * smoothstep(1.0, 0.92, r);",
+    "  } else if (tipo == 7) {",   // charco de luz de la soldadura: solo durante la ráfaga
+    "    a = exp(-2.6 * r * r) * (1.0 - smoothstep(0.75, 1.0, r)) * (mod(t + vL2.x, 1.7) < 0.6 ? 1.0 : 0.0) * (uReducir > 0.5 ? 0.8 : 0.75 + 0.25 * sin(t * 50.0));",
+    "  }",
+    "  if (vL.z > 0.5 && vL.z < 1.5) a *= 0.85 + 0.15 * (0.5 + 0.5 * sin(6.2832 * 0.1 * t));",
+    "  if (vL.z > 3.5 && vL.z < 4.5) a *= 0.9 + 0.1 * sin(6.2832 * 0.07 * t);",
+    "  a *= vL.y * smoothstep(0.4, 2.0, vProf);",
+    "  float f = vL.w > 0.5 ? 0.0 : clamp((vProf - uNiebla.x) / (uNiebla.y - uNiebla.x), 0.0, 1.0);",
+    "  if (a < 0.001) discard;",
+    "  if (uPremult > 0.5) { vec3 c = mix(vC, uNieblaCol, f * 0.7); gl_FragColor = vec4(c * a, a); }",
+    "  else gl_FragColor = vec4(vC * a * (1.0 - f) * (tipo == 5 || tipo == 6 ? 1.0 : uK), 0.0);",   // el umbral oro no se escala (≤ 0,9)
+    "  #include <colorspace_fragment>",
+    "}",
+  ].join("\n");
+
+  // opc: { reducir, ctx } con ctx de solo lectura: tiempo(), enemigos(), plasmas(), municion(), jugador(), coloso(),
+  // pickups() y escena() (la del juego: ahí van los clones de las puertas, con su mismo programa).
+  function crearFx(renderer, opc) {
+    const recursos = [];
+    const ctx = opc.ctx;
+    const escena = new THREE.Scene();
+    const tRuido = texturaRuidoFx(); recursos.push(tRuido);
+    const prof0 = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); prof0.needsUpdate = true; recursos.push(prof0);
+    const v3 = function () { return new THREE.Vector3(); };
+    const LEJOS = 1e6;
+    // Uniformes compartidos por las dos instancias de partículas (aditiva y premultiplicada), los haces y las láminas.
+    const U = {
+      uT: { value: 0 }, uReducir: { value: opc.reducir ? 1 : 0 }, uViento: { value: v3() }, uRafaga: { value: 0 }, uF2: { value: 0 },
+      uF2t: { value: new THREE.Vector2(LEJOS, LEJOS) }, uVortice: { value: 0 }, uNucleo: { value: v3() }, uNHaces: { value: 0 }, uHazK: { value: 1 },
+      uHazA: { value: Array.from({ length: 8 }, function () { return new THREE.Vector4(); }) },
+      uHazB: { value: Array.from({ length: 8 }, function () { return new THREE.Vector4(); }) },
+      uClaros: { value: Array.from({ length: 8 }, function () { return new THREE.Vector2(); }) }, uNClaros: { value: 0 },
+      uJugador: { value: v3() }, uColoso: { value: new THREE.Vector4() }, uColosoV: { value: new THREE.Vector4() }, uEnvoltura: { value: new THREE.Vector2(40, 0) },
+      uLuzDir: { value: new THREE.Vector3(0, -1, 0) }, uHG: { value: 0 }, uNiebla: { value: new THREE.Vector2(12, 60) },
+      tRuido: { value: tRuido }, tProf: { value: prof0 }, uSuave: { value: 0 }, uInvRes: { value: new THREE.Vector2(1, 1) },
+      uCerca: { value: 0.1 }, uLejos: { value: 220 }, uNieblaCol: { value: new THREE.Color() }, uCieloCol: { value: new THREE.Color(1, 1, 1) },
+      uSueloCol: { value: new THREE.Color(0.3, 0.3, 0.3) }, uLuzV: { value: new THREE.Vector3(0, 1, 0) },
+      uAgita: { value: Array.from({ length: 4 }, function () { return new THREE.Vector4(0, 0, -99, 0); }) },
+      uK: { value: 1 },
+    };
+    const conUniformes = function (extra) { return Object.assign({}, U, extra); };
+    // Suma × alfa de destino: nada se suma sobre los cuerpos (alfa 0 en FOTO: siluetas, D1); el alfa (permiso de bloom)
+    // se conserva. La capa premultiplicada (humo, ceniza oscura, cortinas) tampoco toca el alfa.
+    const BLEND_SUMA = { blending: THREE.CustomBlending, blendSrc: THREE.DstAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor };
+    const BLEND_CAPA = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor };
+    const material = function (vs, fs, premult, extra) {
+      const m = new THREE.ShaderMaterial(Object.assign({
+        uniforms: conUniformes({ uPremult: { value: premult ? 1 : 0 } }), vertexShader: vs, fragmentShader: fs,
+        transparent: true, depthWrite: false, depthTest: true, fog: false, toneMapped: false,
+      }, premult ? BLEND_CAPA : BLEND_SUMA, extra || {}));
+      recursos.push(m); return m;
+    };
+    const matSuma = material(VS_PARTICULA, FS_PARTICULA, false), matCapa = material(VS_PARTICULA, FS_PARTICULA, true);
+    const matHaz = material(VS_HAZ, FS_HAZ, false, { side: THREE.DoubleSide });
+    const lam = { side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 };
+    const matLuzSuelo = material(VS_LAMINA, FS_LAMINA, false, lam), matCortina = material(VS_LAMINA, FS_LAMINA, true, lam);
+
+    // ---- pool: quad instanciado con 8 vec4 por instancia
+    const ATR = ["aP", "aV", "aW", "aF", "aS", "aC", "aX", "aY"];
+    function crearPool(capacidad, mat, nombre, orden) {
+      const g = new THREE.InstancedBufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
+      g.setIndex([0, 1, 2, 0, 2, 3]);
+      const datos = {};
+      ATR.forEach(function (n) {
+        const a = new THREE.InstancedBufferAttribute(new Float32Array(capacidad * 4), 4); a.setUsage(THREE.DynamicDrawUsage);
+        g.setAttribute(n, a); datos[n] = a;
+      });
+      g.instanceCount = 0;
+      g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
+      const malla = new THREE.Mesh(g, mat);
+      malla.frustumCulled = false; malla.matrixAutoUpdate = false; malla.renderOrder = orden; malla.name = "fx-" + nombre;
+      return { g: g, a: datos, cap: capacidad, n: 0, i: 0, malla: malla, nombre: nombre, fin: new Float32Array(capacidad) };
+    }
+    // Pools de evento (anillo de memoria fija; nunca contienen balas ni telégrafos).
+    const poolSuma = crearPool(FX_CAPACIDAD.aditivo, matSuma, "aditivo", 6), poolHumo = crearPool(FX_CAPACIDAD.humo, matCapa, "humo", 5);
+    recursos.push(poolSuma.g, poolHumo.g);
+    escena.add(poolSuma.malla); escena.add(poolHumo.malla);
+    let t0Sector = 0, sectorId = null;
+    const ahoraSector = function () { return ctx.tiempo() - t0Sector; };
+    const diag = { emitidas: {}, sobrescritasVivas: 0, avisosHuerfanos: 0 };
+    const contar = function (clase, n) { diag.emitidas[clase] = (diag.emitidas[clase] || 0) + (n === undefined ? 1 : n); };
+    // Escribe una instancia (objeto plano con los 8 vec4) en el anillo; aP[3] es el t0 del evento (tiempo del sector).
+    function emitir(pool, q) {
+      const i = pool.i;
+      if (pool.fin[i] > ahoraSector()) diag.sobrescritasVivas++;
+      ATR.forEach(function (n) { pool.a[n].array.set(q[n] || [0, 0, 0, 0], i * 4); pool.a[n].addUpdateRange(i * 4, 4); pool.a[n].needsUpdate = true; });
+      pool.fin[i] = q.aP[3] + q.aV[3];
+      pool.i = (i + 1) % pool.cap; pool.n = Math.min(pool.cap, pool.n + 1); pool.g.instanceCount = pool.n;
+    }
+    const lin = function (hex, k) { const c = colorArte(hex); if (k !== undefined) c.multiplyScalar(k); return c; };
+
+    // Especificaciones de ambiente del constructor (datos planos) → instancias cíclicas en uno o dos pools estáticos.
+    // La aleatoriedad es de un generador propio (crearRng con semilla del sector), nunca rng() ni rnd() del decorado.
+    function construirAmbiente(specs, halos, semilla) {
+      const porMezcla = { suma: [], capa: [] };
+      const azar = crearRng((semilla ^ 0xf00d) >>> 0);
+      specs.forEach(function (s, idx) {
+        const lista = porMezcla[s.mezcla === "capa" ? "capa" : "suma"];
+        const colores = Array.isArray(s.color) ? s.color : [s.color];
+        const tipo = FX_TIPO[s.tipo || "disco"], modo = FX_MODO[s.modo || "caja"];
+        const banderas = (s.banderas || []).reduce(function (a, b) { return a | FX_BANDERA[b]; }, 0);
+        for (let i = 0; i < s.n; i++) {
+          const c = lin(colores[i % colores.length], s.k === undefined ? 1 : s.k);
+          const jit = 0.85 + 0.3 * azar();
+          const vida = s.vida[0] + (s.vida[1] - s.vida[0]) * azar();
+          const tam = s.tam[0] + (s.tam[1] - s.tam[0]) * azar();
+          const p = s.ps ? s.ps[i % s.ps.length] : s.p;
+          let aP, aX = (s.x || [0, 0, 0]).concat([0, 0, 0, 0]).slice(0, 4);
+          if (modo === FX_MODO.rafaga) aX = [s.periodo, s.rafaga, (i % s.ranuras) / s.ranuras * s.rafaga, 0];
+          if (modo === FX_MODO.estatico) aX = s.gate ? s.gate.slice(0, 3).concat([0]) : [0, 0, 0, 0];
+          const fase = s.fases ? s.fases[i % s.fases.length] : (s.fase !== undefined ? s.fase : azar());
+          aP = p.concat([modo === FX_MODO.estatico ? 0 : fase]);
+          if (s.tau !== undefined) aX[3] = s.tau;
+          if (s.ancho !== undefined) aX[3] = s.ancho;
+          lista.push({
+            aP: aP, aV: (s.v || [0, 0, 0]).concat([vida]), aW: (s.vv || [0, 0, 0]).concat([s.espera || 0]),
+            aF: [s.g || 0, s.arrastre || 0, s.pulso || (s.aleteo || 0) * (0.6 + 0.8 * azar()), (idx * 131 + i * 0.6180339 * 97) % 997 + azar()],
+            aS: [tam, tam * (s.crece === undefined ? 1 : s.crece), tipo, modo],
+            aC: [c.r * jit, c.g * jit, c.b * jit, s.alfa === undefined ? 1 : s.alfa],
+            aX: aX, aY: [s.viento || 0, s.haz || 0, s.claros ? 1 : 0, banderas],
+          });
+        }
+        contar(s.clase || "ambiente", s.n);
+        if (banderas & FX_BANDERA.centelleo) contar("destelloEscarcha", s.n);
+      });
+      // Halos del decorado (antes Points de crearPuntosArte): sprites estáticos con pulso. Mismo brillo que los puntos de
+      // FOTO (color sRGB × brillo elevado a 2,2) y mismo tamaño en pantalla.
+      halos.forEach(function (h) {
+        const c = colorArte(h.color).multiplyScalar(Math.pow(h.brillo === undefined ? 0.6 : h.brillo, 2.2));
+        porMezcla.suma.push({
+          aP: h.p.concat([0]), aV: [0, 0, 0, 1], aW: [0, 0, 0, 0], aF: [0, 0, h.pulso || 0, porMezcla.suma.length % 997],
+          aS: [h.tam, h.tam, FX_TIPO.halo, FX_MODO.estatico], aC: [c.r, c.g, c.b, 1], aX: [0, 0, 0, 0],
+          aY: [0, 0, 0, h.sinNiebla ? FX_BANDERA.sinNiebla : 0],
+        });
+      });
+      contar("halo", halos.length);
+      const mallas = [];
+      ["suma", "capa"].forEach(function (k) {
+        const lista = porMezcla[k]; if (!lista.length) return;
+        const pool = crearPool(lista.length, k === "suma" ? matSuma : matCapa, "ambiente-" + k, k === "suma" ? 4 : 3);
+        lista.forEach(function (q, i) { ATR.forEach(function (n) { pool.a[n].array.set(q[n], i * 4); }); });
+        ATR.forEach(function (n) { pool.a[n].setUsage(THREE.StaticDrawUsage); pool.a[n].needsUpdate = true; });
+        pool.g.instanceCount = lista.length; pool.n = lista.length;
+        mallas.push(pool.malla);
+      });
+      return mallas;
+    }
+
+    // Haces: hojas (plano entre a y b, ancho a lo largo de z) y conos (cilindro truncado de r0 a r1, sección elíptica).
+    function construirHaces(haces) {
+      const P = [], N = [], C = [], H = [], H2 = [], B = [], I = [];
+      const a = v3(), b = v3(), eje = v3(), u = v3(), w = v3(), q = v3(), n = v3();
+      haces.forEach(function (h) {
+        const c = colorArte(h.color);
+        a.fromArray(h.a); b.fromArray(h.b); eje.subVectors(b, a); const L = eje.length(); eje.normalize();
+        const mod = h.mod || 0, yMin = h.yMin || 0, fase = h.fase || 0;
+        if (h.forma === "hoja") {
+          w.set(0, 0, 1); u.crossVectors(eje, w).normalize(); w.crossVectors(u, eje).normalize();   // w: ancho, u: normal
+          const base = P.length / 3;
+          for (let j = 0; j <= 6; j++) for (let i = 0; i <= 4; i++) {
+            const t = j / 6, s = i / 4 * 2 - 1;
+            q.copy(a).addScaledVector(eje, L * t).addScaledVector(w, s * h.ancho * 0.5 * (1 + 0.35 * t));
+            P.push(q.x, q.y, q.z); N.push(u.x, u.y, u.z); C.push(c.r, c.g, c.b); H.push(t, s, mod, 0); H2.push(L, h.k, fase, yMin); B.push(h.a[0], h.a[2]);
+          }
+          for (let j = 0; j < 6; j++) for (let i = 0; i < 4; i++) { const k0 = base + j * 5 + i; I.push(k0, k0 + 1, k0 + 6, k0, k0 + 6, k0 + 5); }
+        } else {
+          const lados = h.lados || 14, segs = 8, base = P.length / 3;
+          u.set(1, 0, 0); if (Math.abs(eje.dot(u)) > 0.9) u.set(0, 0, 1); w.crossVectors(eje, u).normalize(); u.crossVectors(w, eje).normalize();
+          const rx = h.elipse ? h.elipse[0] : 1, ry = h.elipse ? h.elipse[1] : 1;
+          for (let j = 0; j <= segs; j++) for (let i = 0; i <= lados; i++) {
+            const t = j / segs, an = i / lados * Math.PI * 2, r = h.r0 + (h.r1 - h.r0) * t;
+            n.copy(u).multiplyScalar(Math.cos(an) * ry).addScaledVector(w, Math.sin(an) * rx).normalize();
+            q.copy(a).addScaledVector(eje, L * t).addScaledVector(u, Math.cos(an) * r * rx).addScaledVector(w, Math.sin(an) * r * ry);
+            P.push(q.x, q.y, q.z); N.push(n.x, n.y, n.z); C.push(c.r, c.g, c.b); H.push(t, 0, mod, 1); H2.push(L, h.k, fase, yMin); B.push(h.a[0], h.a[2]);
+          }
+          for (let j = 0; j < segs; j++) for (let i = 0; i < lados; i++) { const k0 = base + j * (lados + 1) + i; I.push(k0, k0 + 1, k0 + lados + 2, k0, k0 + lados + 2, k0 + lados + 1); }
+        }
+      });
+      if (!I.length) return null;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(P, 3)); g.setAttribute("normal", new THREE.Float32BufferAttribute(N, 3));
+      g.setAttribute("color", new THREE.Float32BufferAttribute(C, 3)); g.setAttribute("aHaz", new THREE.Float32BufferAttribute(H, 4));
+      g.setAttribute("aHaz2", new THREE.Float32BufferAttribute(H2, 4)); g.setAttribute("aBase", new THREE.Float32BufferAttribute(B, 2));
+      g.setIndex(I); g.computeBoundingSphere();
+      const m = new THREE.Mesh(g, matHaz); m.frustumCulled = false; m.matrixAutoUpdate = false; m.renderOrder = 2; m.name = "fx-haces";
+      return m;
+    }
+
+    // Láminas: cuadro con centro p, ejes (eu, ev) y semiejes (w, h); tipo, k y modulación por vértice.
+    const TIPO_LAMINA = { gauss: 0, gobo: 1, camino: 2, cortina: 3, rasante: 4, umbral: 5, grietas: 6, soldadura: 7 };
+    function geoLaminas(lista) {
+      const P = [], UV = [], C = [], L1 = [], L2 = [], B = [], I = [];
+      const c0 = v3(), eu = v3(), ev = v3(), q = v3();
+      lista.forEach(function (l) {
+        const c = colorArte(l.color); c0.fromArray(l.p);
+        eu.fromArray(l.eu || [1, 0, 0]).normalize(); ev.fromArray(l.ev || [0, 0, -1]).normalize();
+        const base = P.length / 3, tipo = typeof l.tipo === "number" ? l.tipo : TIPO_LAMINA[l.tipo];
+        [[0, 0], [1, 0], [1, 1], [0, 1]].forEach(function (k) {
+          q.copy(c0).addScaledVector(eu, (k[0] * 2 - 1) * l.w).addScaledVector(ev, (k[1] * 2 - 1) * l.h);
+          P.push(q.x, q.y, q.z); UV.push(k[0], k[1]); C.push(c.r, c.g, c.b); B.push(l.p[0], l.p[2]);
+          L1.push(tipo, l.k, l.mod || 0, l.sinNiebla ? 1 : 0); L2.push(l.fase || 0, l.alto || 0, l.desfase || 0, l.t0 === undefined ? -99 : l.t0);
+        });
+        I.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      });
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(P, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(UV, 2));
+      g.setAttribute("color", new THREE.Float32BufferAttribute(C, 3)); g.setAttribute("aL", new THREE.Float32BufferAttribute(L1, 4));
+      g.setAttribute("aL2", new THREE.Float32BufferAttribute(L2, 4)); g.setAttribute("aBase", new THREE.Float32BufferAttribute(B, 2));
+      g.setIndex(I); g.computeBoundingSphere();
+      return g;
+    }
+    function mallaLaminas(lista, premult, orden) {
+      const m = new THREE.Mesh(geoLaminas(lista), premult ? matCortina : matLuzSuelo);
+      m.frustumCulled = false; m.matrixAutoUpdate = false; m.renderOrder = orden; m.name = "fx-laminas";
+      return m;
+    }
+
+    // ---- montaje y vaciado del sector
+    let mallasSector = [], hacesLuz = [], clones = [], laminasEvento = [];
+    const eventosAgita = [];
+    const estadoFase = { f2: 0, vortice: 0, rafaga: 0, fase: 0 };
+    let puertasVistas = new WeakMap();
+    let vivosPrev = new Set(), plasmasPrev = new Set(), cargadorEsc = null;
+    function quitar(m) { if (m.parent) m.parent.remove(m); }
+    function vaciar() {
+      mallasSector.forEach(function (m) { quitar(m); m.geometry.dispose(); });
+      mallasSector = []; hacesLuz = [];
+      clones.forEach(function (c) { quitar(c.malla); }); clones = [];
+      laminasEvento.forEach(function (l) { quitar(l.malla); l.malla.geometry.dispose(); }); laminasEvento = [];
+      [poolSuma, poolHumo].forEach(function (p) { p.n = 0; p.i = 0; p.g.instanceCount = 0; p.fin.fill(0); });
+      eventosAgita.length = 0; U.uF2t.value.set(LEJOS, LEJOS);
+      estadoFase.f2 = estadoFase.vortice = estadoFase.rafaga = estadoFase.fase = 0;
+      puertasVistas = new WeakMap(); vivosPrev = new Set(); plasmasPrev = new Set(); cargadorEsc = null;
+    }
+    function montar(r, id, tiempo, semilla) {
+      vaciar();
+      t0Sector = tiempo; sectorId = id;
+      const datos = r.fx || {};
+      construirAmbiente(datos.ambiente || [], r.halos || [], semilla).forEach(function (m) { mallasSector.push(m); });
+      const mh = construirHaces(datos.haces || []); if (mh) mallasSector.push(mh);
+      const lams = datos.laminas || [];
+      [false, true].forEach(function (pm) {
+        const l = lams.filter(function (x) { return !!x.capa === pm; });
+        if (l.length) mallasSector.push(mallaLaminas(l, pm, pm ? 3 : 1));
+      });
+      mallasSector.forEach(function (m) { escena.add(m); });
+      hacesLuz = (datos.haces || []).filter(function (h) { return h.luz !== false; }).map(function (h) {
+        const e = h.elipse ? Math.max(h.elipse[0], h.elipse[1]) : 1;
+        const r0 = h.forma === "hoja" ? h.ancho * 0.5 : h.r0 * e, r1 = h.forma === "hoja" ? h.ancho * 0.68 : h.r1 * e;
+        return { a: new THREE.Vector4(h.a[0], h.a[1], h.a[2], r0), b: new THREE.Vector4(h.b[0], h.b[1], h.b[2], r1), c: new THREE.Vector3((h.a[0] + h.b[0]) / 2, (h.a[1] + h.b[1]) / 2, (h.a[2] + h.b[2]) / 2) };
+      });
+      U.uViento.value.fromArray(datos.viento || [0, 0, 0]); U.uEnvoltura.value.fromArray(datos.envoltura || [40, 0]);
+      U.uLuzDir.value.fromArray(datos.luzDir || [0, -1, 0]).normalize(); U.uHG.value = datos.hg || 0;
+      // Ganancia de los haces y las calcas aditivas en el lineal de FOTO: la de ADITIVO_FOTO del sector (los k de wow
+      // §5 están en la escala del lienzo, como los conos de sodio que sustituyen).
+      U.uK.value = ADITIVO_FOTO[id] ? ADITIVO_FOTO[id][0] : 1;
+    }
+
+    // ---- puertas vivas (T2.9). p.malla queda intacta: la animación es un clon con la geometría y el material de la
+    // puerta (mismo programa, ya compilado), en la escena del juego. Las partículas salen del anillo de evento con
+    // semillas hash32(tic, …): la misma partida da la misma imagen.
+    function clonCompartido(o) {
+      const c = o.isMesh ? new THREE.Mesh(o.geometry, o.material) : new THREE.Group();
+      c.position.copy(o.position); c.quaternion.copy(o.quaternion); c.scale.copy(o.scale); c.renderOrder = o.renderOrder;
+      o.children.forEach(function (h) { c.add(clonCompartido(h)); });
+      return c;
+    }
+    function puerta(p) {
+      const antes = puertasVistas.get(p), m = p.malla;
+      puertasVistas.set(p, { cerrada: p.cerrada, z: p.cerrada ? m.position.z : (antes ? antes.z : m.position.z) });
+      if (antes === undefined && !p.cerrada) return;   // estado inicial: nada que contar
+      if (antes && antes.cerrada === p.cerrada) return;
+      const t = ahoraSector(), tic = Math.round(ctx.tiempo() * 60), z = p.cerrada ? m.position.z : antes.z, id = sectorId;
+      const rnd = crearRng(hash32(tic, 7, Math.round(z * 64), p.cerrada ? 1 : 2, id === "S1" ? 1 : id === "S2" ? 2 : 3));
+      if (!p.cerrada) {
+        contar("puerta.abre");
+        const clon = clonCompartido(m); clon.position.z = z; clon.name = "fx-puerta";
+        ctx.escena().add(clon); clones.push({ malla: clon, t0: t, tipo: id, dur: id === "S1" ? 0.3 : id === "S2" ? 0.8 : 0.6 });
+        if (id === "S1") {
+          // La membrana se agrieta en 0,3 s y estalla en 120 esquirlas con escarcha.
+          const lm = mallaLaminas([{ tipo: "grietas", p: [0, 3.6, z + 0.06], eu: [1, 0, 0], ev: [0, 1, 0], w: 7.5, h: 4.6, color: 0xdcefff, k: 0.85, t0: t }], false, 7);
+          escena.add(lm); laminasEvento.push({ malla: lm, fin: t + 0.36 });
+          for (let i = 0; i < 120; i++) {
+            const x = (rnd() * 2 - 1) * 6.8, y = 0.3 + rnd() * 6.4, c = lin(i % 3 ? 0xcfe6f5 : 0xffffff, 0.85);
+            emitir(poolSuma, { aP: [x, y, z + 0.1, t + 0.3], aV: [x * 0.25 + (rnd() - 0.5) * 2, 1 + rnd() * 3, 2 + rnd() * 5, 1.2 + rnd()], aW: [0, 0, 0, 0],
+              aF: [9.8, 0.4, 0, rnd() * 900], aS: [0.06 + rnd() * 0.12, 0.05, FX_TIPO.esquirla, FX_MODO.evento], aC: [c.r, c.g, c.b, 0.95], aX: [0, 0, 0, 0], aY: [0, 0, 0, FX_BANDERA.rebote] });
+          }
+          for (let i = 0; i < 40; i++) {
+            const x = (rnd() * 2 - 1) * 7, y = 0.2 + rnd() * 6, c = lin(0xe4eef5, 0.9);
+            emitir(poolHumo, { aP: [x, y, z + 0.2, t + 0.28], aV: [(rnd() - 0.5) * 1.2, 0.2 + rnd() * 0.5, 1 + rnd() * 2, 1.6 + rnd() * 1.4], aW: [0, 0, 0, 0],
+              aF: [0.3, 1.2, 0.15, rnd() * 900], aS: [0.5 + rnd() * 0.6, 2.2, FX_TIPO.humo, FX_MODO.evento], aC: [c.r, c.g, c.b, 0.22], aX: [0, 0, 0, 0], aY: [0, 0, 0, 0] });
+          }
+          contar("puerta.esquirlas", 120);
+        } else if (id === "S2") {
+          // La persiana sube 4 m en 0,8 s con chispas en las guías (x ±6,9).
+          for (let i = 0; i < 90; i++) {
+            const s = i % 2 ? 1 : -1, td = t + rnd() * 0.8, y = 0.4 + rnd() * 4.2 + 5 * (td - t);
+            emitir(poolSuma, { aP: [s * 6.9, Math.min(y, 6.2), z + 0.2, td], aV: [-s * (0.5 + rnd() * 2), rnd() * 2, 0.5 + rnd() * 2, 0.5 + rnd() * 0.6], aW: [0, 0, 0, 0],
+              aF: [9.8, 0.6, 0, rnd() * 900], aS: [0.035, 0.035, FX_TIPO.chispa, FX_MODO.evento], aC: [1, 1, 1, 1], aX: [0, 0, 0, 0.05], aY: [0, 0, 0, FX_BANDERA.rebote | FX_BANDERA.rampa] });
+          }
+          contar("puerta.chispas", 90);
+        } else {
+          // Iris de S3: los pétalos giran 90° y se retraen; cae polvo de latón.
+          for (let i = 0; i < 60; i++) {
+            const an = rnd() * Math.PI * 2, r = 2 + rnd() * 3.5, c = lin(0xb08a5a, 0.8);
+            emitir(poolHumo, { aP: [Math.cos(an) * r, Math.max(0.3, 2.9 + Math.sin(an) * r * 0.6), z + 0.2, t + rnd() * 0.4], aV: [0, -0.2, 0.6, 1.2 + rnd()], aW: [0, 0, 0, 0],
+              aF: [0.5, 1, 0.1, rnd() * 900], aS: [0.3, 1.0, FX_TIPO.humo, FX_MODO.evento], aC: [c.r, c.g, c.b, 0.22], aX: [0, 0, 0, 0], aY: [0, 0, 0, 0] });
+          }
+          contar("puerta.polvo", 60);
+        }
+        // Umbral oro del hueco abierto (plan: «oro = puertas abiertas»), ≤ 0,9 lineal: no florece.
+        const lm = mallaLaminas([{ tipo: "umbral", p: [0, 2.6, z], eu: [1, 0, 0], ev: [0, 1, 0], w: 6.8, h: 2.6, color: 0xffcf8a, k: 0.16, t0: t }], false, 1);
+        escena.add(lm); laminasEvento.push({ malla: lm, fin: Infinity, puerta: p });
+      } else {
+        contar("puerta.cierra");
+        laminasEvento = laminasEvento.filter(function (l) { if (l.puerta === p) { quitar(l.malla); l.malla.geometry.dispose(); return false; } return true; });
+        // Al cerrarse «golpea»: 60 partículas a lo largo del marco (escarcha, chispas o polvo de latón).
+        const col = id === "S1" ? 0xe4eef5 : 0xb08a5a;
+        for (let i = 0; i < 60; i++) {
+          const lado = i % 3, x = lado === 2 ? (rnd() * 2 - 1) * 7 : (lado ? 1 : -1) * 7.1, y = lado === 2 ? 0.05 : rnd() * 5.5, sem = rnd() * 900;
+          if (id === "S2") emitir(poolSuma, { aP: [x, y, z + 0.15, t], aV: [(rnd() - 0.5) * 3, 0.5 + rnd() * 2.5, 0.5 + rnd() * 2, 0.4 + rnd() * 0.5], aW: [0, 0, 0, 0],
+            aF: [9.8, 0.6, 0, sem], aS: [0.03, 0.03, FX_TIPO.chispa, FX_MODO.evento], aC: [1, 1, 1, 1], aX: [0, 0, 0, 0.05], aY: [0, 0, 0, FX_BANDERA.rebote | FX_BANDERA.rampa] });
+          else { const c = lin(col, 0.85); emitir(poolHumo, { aP: [x, y, z + 0.15, t], aV: [(rnd() - 0.5) * 1.2, 0.3 + rnd() * 0.6, 0.4 + rnd(), 0.9 + rnd() * 0.8], aW: [0, 0, 0, 0],
+            aF: [0.2, 1.5, 0.05, sem], aS: [0.25 + rnd() * 0.3, 1.1, FX_TIPO.humo, FX_MODO.evento], aC: [c.r, c.g, c.b, 0.3], aX: [0, 0, 0, 0], aY: [0, 0, 0, 0] }); }
+        }
+        contar("puerta.golpe", 60);
+      }
+    }
+
+    // ---- fx.paso (al final de avanzar): solo lee. Muertes, plasmas que estallan y escopetazos agitan las lámparas de S2
+    // cercanas (T2.8); fase del Coloso: tramo de viento de F2 (uF2t), brasas de F2 y vórtice de F3, por tics (§2.3).
+    function agitar(x, z, t) {
+      if (sectorId !== "S2") return;
+      eventosAgita.push([x, z, t]); if (eventosAgita.length > 4) eventosAgita.shift();
+      contar("agita");
+    }
+    function paso() {
+      const t = ahoraSector(), vivos = new Set();
+      for (const e of ctx.enemigos()) if (!e.muerto) vivos.add(e);
+      vivosPrev.forEach(function (e) { if (!vivos.has(e)) agitar(e.grupo.position.x, e.grupo.position.z, t); });
+      vivosPrev = vivos;
+      const pl = new Set(ctx.plasmas());
+      plasmasPrev.forEach(function (p) { if (!pl.has(p)) agitar(p.pos.x, p.pos.z, t); });
+      plasmasPrev = pl;
+      const m = ctx.municion().escopeta, c = m ? m.cargador : null;
+      if (cargadorEsc !== null && c !== null && c < cargadorEsc) { const j = ctx.jugador(); agitar(j.pos.x, j.pos.z, t); }
+      cargadorEsc = c;
+      const cc = ctx.coloso(), fase = cc && !cc.muerto ? cc.fase : 0;
+      if (fase === 2 && estadoFase.fase !== 2) U.uF2t.value.set(t, LEJOS);
+      if (fase !== 2 && estadoFase.fase === 2) U.uF2t.value.y = t;
+      estadoFase.fase = fase;
+      const kk = 1 - Math.exp(-1 / 60 / 0.7);
+      estadoFase.f2 += ((fase >= 2 ? 1 : 0) - estadoFase.f2) * kk;
+      estadoFase.vortice += ((fase === 3 ? 1 : 0) - estadoFase.vortice) * kk;
+    }
+
+    const tmpV = v3(), tmpM = new THREE.Matrix3();
+    function actualizar(camara, extra) {
+      const t = ahoraSector();
+      U.uT.value = t;
+      if (extra.niebla) { U.uNiebla.value.set(extra.niebla.near, extra.niebla.far); U.uNieblaCol.value.copy(extra.niebla.color); }
+      U.uCerca.value = camara.near; U.uLejos.value = camara.far;
+      // Los ≤ 8 haces más cercanos a la cámara encienden el polvo.
+      const orden = hacesLuz.slice().sort(function (a, b) { return a.c.distanceToSquared(camara.position) - b.c.distanceToSquared(camara.position); });
+      U.uNHaces.value = Math.min(8, orden.length);
+      for (let i = 0; i < U.uNHaces.value; i++) { U.uHazA.value[i].copy(orden[i].a); U.uHazB.value[i].copy(orden[i].b); }
+      U.uHazK.value = sectorId === "S1" ? 0.85 + 0.15 * (0.5 + 0.5 * Math.sin(2 * Math.PI * 0.1 * t)) : sectorId === "S3" ? 0.9 + 0.1 * Math.sin(2 * Math.PI * 0.07 * t) : 1;
+      // Claros de recompensa: la xz de cada pickup (las partículas se apartan, D7).
+      let nc = 0;
+      for (const p of ctx.pickups()) { if (nc >= 8) break; if (p.malla) U.uClaros.value[nc++].set(p.malla.position.x, p.malla.position.z); }
+      U.uNClaros.value = nc;
+      U.uJugador.value.copy(ctx.jugador().pos);
+      const cc = ctx.coloso();
+      if (cc && !cc.muerto) {
+        U.uColoso.value.set(cc.grupo.position.x, cc.grupo.position.z, 5.5, 1);
+        tmpV.copy(cc.grupo.position); tmpV.y += 5; tmpV.applyMatrix4(camara.matrixWorldInverse); U.uColosoV.value.set(tmpV.x, tmpV.y, tmpV.z, 7.5);
+        if (cc.nucleo) cc.nucleo.getWorldPosition(U.uNucleo.value);
+      } else { U.uColoso.value.set(0, 0, 0, 0); U.uColosoV.value.set(0, 0, 0, 0); }
+      U.uRafaga.value = U.uReducir.value ? 0 : U.uViento.value.length(); U.uF2.value = estadoFase.f2; U.uVortice.value = estadoFase.vortice;
+      for (let i = 0; i < 4; i++) { const e = eventosAgita[i]; if (e) U.uAgita.value[i].set(e[0], e[1], e[2], 1); else U.uAgita.value[i].set(0, 0, -99, 0); }
+      // Luz del humo: la clave en espacio de vista y la hemisférica.
+      if (extra.luzSol) { tmpV.copy(extra.luzSol.position).normalize(); tmpM.setFromMatrix4(camara.matrixWorldInverse); U.uLuzV.value.copy(tmpV).applyMatrix3(tmpM).normalize(); }
+      if (extra.hemi) {
+        U.uCieloCol.value.copy(extra.hemi.color).multiplyScalar(0.6 + 0.4 * extra.hemi.intensity);
+        if (extra.luzSol) U.uCieloCol.value.lerp(extra.luzSol.color, 0.4);
+        U.uSueloCol.value.copy(extra.hemi.groundColor).multiplyScalar(1.4);
+      }
+      // Clones de las puertas: función pura del tiempo desde el evento.
+      clones = clones.filter(function (c) {
+        const e = t - c.t0, k = sat01(e / c.dur), s = k * k * (3 - 2 * k);
+        if (e < 0 || e > c.dur + 0.05) { quitar(c.malla); return e < 0; }
+        if (c.tipo === "S1") c.malla.visible = e < 0.3;   // se agrieta y estalla
+        else if (c.tipo === "S2") c.malla.position.y = 4 * s;
+        else {   // gira 90° alrededor del centro del iris (0; 2,9) y se retrae hacia él
+          const th = s * Math.PI / 2, q = 1 - 0.85 * s;
+          c.malla.rotation.z = th; c.malla.scale.set(q, q, 1);
+          c.malla.position.set(2.9 * q * Math.sin(th), 2.9 - 2.9 * q * Math.cos(th), c.malla.position.z);
+        }
+        return true;
+      });
+      laminasEvento = laminasEvento.filter(function (l) { if (t > l.fin) { quitar(l.malla); l.malla.geometry.dispose(); return false; } return true; });
+    }
+
+    return {
+      escena: escena,
+      montar: montar, vaciar: vaciar, puerta: puerta, paso: paso, actualizar: actualizar,
+      // Pase P0b: dibuja la escena FX sobre lo ya pintado, sin borrar. Con la profundidad resuelta de FOTO (MSAA), las
+      // partículas y los haces se suavizan contra la escena; sin MSAA (escalón 1) la textura de profundidad está enlazada
+      // al destino y leerla sería realimentación: sin suavizado.
+      pintar: function (camara, prof, ancho, alto) {
+        U.uSuave.value = prof ? 1 : 0; U.tProf.value = prof || prof0; U.uInvRes.value.set(1 / Math.max(1, ancho), 1 / Math.max(1, alto));
+        const a = renderer.autoClear; renderer.autoClear = false;
+        renderer.render(escena, camara);
+        renderer.autoClear = a;
+      },
+      compilar: function (camara, destino) {
+        renderer.setRenderTarget(destino || null); renderer.compile(escena, camara); renderer.setRenderTarget(null);
+      },
+      diag: function () {
+        const vivasAmb = mallasSector.reduce(function (s, m) { return s + (m.geometry.isInstancedBufferGeometry ? m.geometry.instanceCount : 0); }, 0);
+        const t = ahoraSector(); let vs = 0, vh = 0;
+        for (let i = 0; i < poolSuma.n; i++) if (poolSuma.fin[i] > t) vs++;
+        for (let i = 0; i < poolHumo.n; i++) if (poolHumo.fin[i] > t) vh++;
+        return {
+          emitidas: diag.emitidas, sobrescritasVivas: diag.sobrescritasVivas, avisosHuerfanos: diag.avisosHuerfanos,
+          vivas: { ambiente: vivasAmb, aditivo: vs, humo: vh }, capacidad: { aditivo: poolSuma.cap, humo: poolHumo.cap },
+          haces: hacesLuz.length, clones: clones.length, laminasEvento: laminasEvento.length, puntos: 0,
+        };
+      },
+      liberar: function () {
+        vaciar();
+        recursos.forEach(function (r) { r.dispose(); }); recursos.length = 0;
+      },
+    };
+  }
+
+  // ---- datos de FX por sector (wow T2.1–T2.8, T2.14): datos planos, sin THREE ni rnd() (el orden de rnd() del decorado
+  // no cambia). Los constructores los devuelven en r.fx solo con mats.fx (alta con FOTO); en baja y en node, null.
+  // Las fases que deben variar entre piezas salen de una función pura del índice (faseFx), nunca de un generador.
+  const faseFx = (i) => ((i * 0.6180339887 + 0.1234) % 1 + 1) % 1;
+  const lucesPasillo = function (n) {
+    const largo = TRAMO * n + 14, zIni = 12;
+    return { largo: largo, zIni: zIni, zFin: zIni - largo };
+  };
+
+  function fxDatosS1(n) {
+    const g = lucesPasillo(n), H = 3.2, B = 5.0, haces = [], laminas = [], ambiente = [];
+    // Hojas de luz por las grietas de la bóveda (T2.1): una por nave, alternando lado; bajan hacia fuera e inclinadas 12°
+    // hacia la cámara. En el carril (|x| < 5) se borran por debajo de 3,0–3,6 m (altura de vuelo de los exploradores).
+    let k = 0;
+    const dir = [0.42, -0.88, 0.21], nd = Math.hypot(dir[0], dir[1], dir[2]);
+    for (let z = 11 - 2.75; z > g.zFin + 4; z -= 5.5, k++) {
+      const s = k % 2 ? 1 : -1, L = 6 + 3 * faseFx(k), a = [s * 1.5, H + B + 0.4, z];
+      const d = [s * dir[0] / nd, dir[1] / nd, dir[2] / nd];
+      const b = [a[0] + d[0] * L, a[1] + d[1] * L, a[2] + d[2] * L];
+      haces.push({ forma: "cono", a: a, b: b, r0: 0.15, r1: 0.4, lados: 10, color: 0xcfe6f5, k: 0.07, mod: 1, yMin: 3.0 });
+      // Charco frío bajo la grieta (T2.2), donde el haz llegaría al suelo.
+      const tS = a[1] / -d[1];
+      laminas.push({ tipo: "gauss", p: [a[0] + d[0] * tS, 0.02, a[2] + d[2] * tS], w: 1.3, h: 1.0, color: 0xbcd8ea, k: 0.045, mod: 1 });
+      // Nieve fina que cae de cada hoja (T2.3): 120 copos a lo largo del haz.
+      ambiente.push({ clase: "nieveHoja", n: 120, modo: "segmento", tipo: "copo", p: a, x: [b[0] - a[0], b[1] - a[1], b[2] - a[2]], ancho: 0.12,
+        v: [0, -0.5, 0], vv: [0.1, 0.1, 0.1], vida: [3, 5], tam: [0.035, 0.06], color: 0xe8f0f6, k: 0.9, alfa: 0.8, haz: 1 });
+    }
+    // Haz ancho desde el portal frío del fondo (r 3 → 6 m en 30 m).
+    haces.push({ forma: "cono", a: [0, 2.2, g.zFin - 0.4], b: [0, 3.2, g.zFin + 30], r0: 3, r1: 6, lados: 20, color: 0xdce9f2, k: 0.04, luz: false });
+    ambiente.push(
+      // Escarcha (T2.3, T2.14): cae a 0,3 m/s y deriva; centellea con la clave (tope 0,9 lineal: no florece).
+      { clase: "escarcha", n: 2500, p: [0, 8.5, 0], x: [7.2, 0.5, 20], v: [0, -0.3, 0], vv: [0.05, 0.05, 0.05], vida: [24, 28], aleteo: 0.25,
+        tam: [0.04, 0.07], color: 0xd8e2ea, k: 0.9, alfa: 0.75, haz: 1, claros: true, banderas: ["envolver", "centelleo"] },
+      { clase: "ceniza", n: 1500, mezcla: "capa", p: [0, 8.5, 0], x: [7.2, 0.5, 20], v: [0, -0.22, 0], vv: [0.04, 0.04, 0.04], vida: [30, 36], aleteo: 0.35,
+        tam: [0.05, 0.09], color: 0x9a8f86, alfa: 0.55, claros: true, banderas: ["envolver"] },
+      // Spindrift a ras de suelo (y < 0,4) con un frente de ráfaga cada 7 s.
+      { clase: "spindrift", n: 400, mezcla: "capa", tipo: "serpentina", p: [0, 0.2, 0], x: [7.0, 0.15, 20], v: [0.3, 0, 1.4], vv: [0.2, 0, 0.4], vida: [2.5, 4],
+        tau: 0.3, tam: [0.04, 0.07], color: 0xdfe8ef, alfa: 0.35, banderas: ["envolver", "frente"] }
+    );
+    // Tres cortinas de nieve que caen siguiendo el filo de la grieta (T2.14).
+    [-8, -30, -52].forEach(function (zc, i) {
+      if (zc < g.zFin + 6) return;
+      const s = i % 2 ? 1 : -1;
+      ambiente.push({ clase: "cortinaNieve", n: 120, modo: "segmento", tipo: "copo", p: [s * 1.4, H + B + 0.35, zc], x: [0, 0, -6], ancho: 0.05,
+        v: [s * 0.1, -0.55, 0], vv: [0.05, 0.05, 0.05], vida: [8, 12], tam: [0.035, 0.06], color: 0xeef4f8, k: 0.85, alfa: 0.8, haz: 1, aleteo: 0.1 });
+    });
+    return { haces: haces, laminas: laminas, ambiente: ambiente, envoltura: [40, 0], luzDir: [0, -0.77, 0.64] };
+  }
+
+  function fxDatosS2(n) {
+    const g = lucesPasillo(n), HL = 9.3, haces = [], laminas = [], ambiente = [];
+    const cerchas = []; for (let z = 11; z > g.zFin; z -= 5.5) cerchas.push(z);
+    const lamparas = [];
+    cerchas.forEach(function (z, i) { if (i % 2 === 1) lamparas.push([(i % 4 === 1 ? -1 : 1) * 3.6, z], [(i % 4 === 1 ? 1 : -1) * 3.6, z]); });
+    const encendidas = lamparas.filter(function (q, i) { return i % 2 === 0; }), rotas = lamparas.filter(function (q, i) { return i % 2 === 1; });
+    // Conos de sodio (T2.1, en matHaz) y charcos gaussianos que los acompañan al mecerse (T2.2, T2.8).
+    encendidas.forEach(function (q, i) {
+      const f = faseFx(i) * 6.2832;
+      haces.push({ forma: "cono", a: [q[0], 4.9, q[1]], b: [q[0], 0.05, q[1]], r0: 0.42, r1: 1.65, lados: 12, color: 0xffb347, k: 0.05, mod: 2, fase: f });
+      laminas.push({ tipo: "gauss", p: [q[0], 0.022, q[1]], w: 1.0, h: 1.75, color: 0xffb347, k: 0.06, mod: 2, fase: f, alto: 4.9 });
+    });
+    // Cinco láminas del lucernario a 35° (por encima de 4,5 m dentro del carril).
+    for (let j = 0; j < 5; j++) {
+      const zc = g.zIni - 10 - j * (g.largo - 20) / 4, s = j % 2 ? 1 : -1, an = 35 * Math.PI / 180, L = 9;
+      haces.push({ forma: "hoja", a: [-s * 0.6, HL - 0.1, zc], b: [-s * 0.6 + s * Math.sin(an) * L, HL - 0.1 - Math.cos(an) * L, zc], ancho: 2.5,
+        color: 0xe8c8a8, k: 0.06, yMin: 4.5 });
+    }
+    // Gobo de las correas en el suelo (franjas de 0,4 m cada 4,4 m) con nubes que pasan.
+    laminas.push({ tipo: "gobo", p: [-2.6, 0.018, (g.zIni + g.zFin) / 2], w: 1.6, h: g.largo / 2 - 2, color: 0xe8c8a8, k: 0.035 });
+    ambiente.push(
+      { clase: "polvo", n: 1800, p: [0, 4.5, 0], x: [7.2, 4.5, 20], v: [0, -0.04, 0], vv: [0.05, 0.03, 0.05], vida: [30, 40], aleteo: 0.3,
+        tam: [0.035, 0.06], color: 0xb8a890, k: 0.6, alfa: 0.25, haz: 1, claros: true, banderas: ["envolver"] },
+      // Motas ámbar apagado dentro de los conos, brillo ∝ (1 − r/R)²: solo bajan o flotan (sin aleteo: nunca suben).
+      { clase: "motasSodio", n: 500, modo: "cono", ps: encendidas.map(function (q) { return [q[0], 4.75, q[1]]; }), x: [1.45, 4.6, 0.42],
+        v: [0, -0.06, 0], vv: [0.03, 0.04, 0.03], vida: [10, 16], tam: [0.025, 0.045], color: 0xe89a50, k: 0.22, alfa: 0.9, claros: true }
+    );
+    // Soldaduras (T2.4): ráfagas de 0,6 s a 80 chispas/s y 1,1 s apagadas, desfasadas; arco que parpadea, charco y humo.
+    for (let k = 0; k < n; k++) {
+      const z = -TRAMO * k - 9.0, fase = faseFx(k + 3), per = 1.7;
+      ambiente.push(
+        { clase: "soldadura", n: 48, modo: "rafaga", tipo: "chispa", p: [-5.0, 3.5, z], fase: fase, periodo: per, rafaga: 0.6, ranuras: 48,
+          v: [0.8, 0.3, 0], vv: [2.4, 1.8, 2.4], g: 9.8, arrastre: 0.6, vida: [0.6, 1.1], tam: [0.06, 0.04], tau: 0.09, color: 0xffffff, alfa: 1,
+          banderas: ["rebote", "rampa"] },
+        { clase: "arco", n: 1, modo: "estatico", tipo: "halo", p: [-5.0, 3.55, z], gate: [per, 0.6, fase * per], vida: [1, 1], tam: [0.5, 0.5],
+          color: 0xcfe6ff, k: 2.6, banderas: ["arco"] },
+        { clase: "humoSoldadura", n: 7, mezcla: "capa", tipo: "humo", p: [-5.0, 3.9, z], x: [0.15, 0.1, 0.15], v: [0.15, 0.3, 0], vv: [0.1, 0.1, 0.1],
+          vida: [3, 4], aleteo: 0.1, tam: [0.35, 0.35], crece: 3, color: 0x8a8078, alfa: 0.16 }
+      );
+      laminas.push({ tipo: "soldadura", p: [-5.0, 0.024, z], w: 1.6, h: 1.6, color: 0xffd9a0, k: 0.035, fase: fase * per });
+    }
+    // Vapor de dos respiraderos (0,8 s cada 5 s).
+    [[-4.5, -5.5], [4.5, -TRAMO - 5.5]].forEach(function (q, i) {
+      ambiente.push({ clase: "vapor", n: 16, modo: "rafaga", mezcla: "capa", tipo: "humo", p: [q[0], 0.1, q[1]], fase: 0.5 * i, periodo: 5, rafaga: 0.8, ranuras: 16,
+        v: [0, 2.2, 0], vv: [0.4, 0.6, 0.4], arrastre: 1.0, vida: [1.6, 2.2], tam: [0.25, 0.25], crece: 5, color: 0xd8d4cc, alfa: 0.22 });
+    });
+    // Lámparas rotas: 12 chispas cada ≈ 2,3 s.
+    rotas.forEach(function (q, i) {
+      ambiente.push({ clase: "lamparaRota", n: 12, modo: "rafaga", tipo: "chispa", p: [q[0] + 0.5, 3.88, q[1] + 0.25], fase: faseFx(i + 11), periodo: 2.3, rafaga: 0.15, ranuras: 12,
+        v: [0, -0.4, 0], vv: [1.4, 0.8, 1.4], g: 9.8, arrastre: 0.6, vida: [0.5, 0.9], tam: [0.025, 0.025], tau: 0.04, color: 0xffffff, alfa: 1, banderas: ["rebote", "rampa"] });
+    });
+    // Goteo de aceite (T2.14): 6 fugas bajo el alero; la gota cae en 1,5 s y deja un anillo en el suelo.
+    const fugas = [], fasesG = [], fasesA = [], suelo = [], PER = 4;
+    for (let j = 0; j < 6; j++) {
+      const s = j % 2 ? 1 : -1, z = g.zIni - 6 - j * (g.largo - 12) / 5, f = faseFx(j + 21);
+      fugas.push([s * 6.9, 4.35, z]); suelo.push([s * 6.9, 0.03, z]); fasesG.push(f); fasesA.push(((f - 1.5 / PER) % 1 + 1) % 1);
+    }
+    ambiente.push(
+      { clase: "goteo", n: 6, mezcla: "capa", ps: fugas, fases: fasesG, x: [0, 0, 0], g: 4.0, vida: [1.5, 1.5], espera: PER / 1.5 - 1, tam: [0.03, 0.03], color: 0x3a3026, alfa: 0.9 },
+      { clase: "goteoAnillo", n: 6, mezcla: "capa", tipo: "anillo", ps: suelo, fases: fasesA, x: [0, 0, 0], vida: [0.6, 0.6], espera: PER / 0.6 - 1, tam: [0.05, 0.05], crece: 8, color: 0x4a4036, alfa: 0.5 },
+      // Seis hojas de papel que caen girando en la corriente (0,1 Hz).
+      { clase: "papel", n: 6, mezcla: "capa", tipo: "papel", p: [0, 8.5, 0], x: [5, 0.3, 20], v: [0.12, -0.3, 0.05], vv: [0.05, 0.05, 0.05], vida: [26, 28], aleteo: 0.5,
+        tam: [0.2, 0.2], color: 0xb8ae9a, alfa: 0.95, banderas: ["envolver"] }
+    );
+    return { haces: haces, laminas: laminas, ambiente: ambiente, envoltura: [40, 0], luzDir: [-0.3, -0.9, 0.3] };
+  }
+
+  function fxDatosS3(n) {
+    const g = lucesPasillo(n), zV = g.zFin, haces = [], laminas = [], ambiente = [];
+    // Haz de la ventana-ojo (elipse 4,2 × 2,2 m que se abre 1,4× en 16 m) y dos haces finos por las juntas del techo.
+    haces.push({ forma: "cono", a: [0.6, 3.3, zV + 0.15], b: [0.2, 1.6, zV + 16], r0: 1, r1: 1.4, elipse: [2.1, 1.1], lados: 20, color: 0xffb07a, k: 0.05, mod: 4 });
+    haces.push({ forma: "cono", a: [-3.0, 6.25, zV + 7], b: [-3.6, 1.5, zV + 9], r0: 0.1, r1: 0.35, lados: 8, color: 0xff9a6c, k: 0.04, yMin: 2.6 });
+    haces.push({ forma: "cono", a: [2.8, 6.25, zV + 12], b: [3.4, 1.5, zV + 14], r0: 0.1, r1: 0.35, lados: 8, color: 0xff9a6c, k: 0.04, yMin: 2.6 });
+    // Camino de luz de la ventana a la cámara (T2.2): 3 × 18 m, más claro hacia la ventana y en rasante.
+    laminas.push({ tipo: "camino", p: [0.3, 0.021, zV + 9], eu: [1, 0, 0], ev: [0, 0, 1], w: 1.5, h: 9, color: 0xffb07a, k: 0.14, mod: 4 });
+    ambiente.push(
+      // Brasas que flotan hacia la ventana (−z a 0,2 m/s, vy ≤ 0,08: no imitan las motas del pickup).
+      { clase: "brasas", n: 2200, tipo: "brasa", p: [0, 3.1, 0], x: [7.2, 3.0, 20], v: [0, 0.03, -0.2], vv: [0.05, 0.03, 0.05], vida: [15, 22], aleteo: 0.06,
+        tam: [0.025, 0.045], color: 0xff8a4c, k: 2.5, alfa: 0.9, claros: true, banderas: ["envolver"] },
+      // Motas en el haz de la ventana, con fase de Henyey-Greenstein (g 0,6) hacia la luz.
+      { clase: "motasVentana", n: 400, p: [0.4, 2.5, zV + 8], x: [2.6, 1.6, 8], v: [0, -0.01, 0.03], vv: [0.03, 0.02, 0.03], vida: [20, 30], aleteo: 0.15,
+        tam: [0.025, 0.04], color: 0xe0b890, k: 0.35, alfa: 0.7, haz: 1, banderas: ["hg"] },
+      // Humo bajo delante de la ventana (60 sprites de 2,5–4 m, y 0–0,8), iluminado: sombra y contraluz.
+      { clase: "humoBajo", n: 60, mezcla: "capa", tipo: "humo", p: [0, 0.4, zV + 6], x: [6.5, 0.4, 5], v: [0.05, 0, 0.03], vv: [0.05, 0, 0.05], vida: [20, 30], aleteo: 0.2,
+        tam: [2.5, 4], crece: 1.1, color: [0x8a5040, 0xa06048], alfa: 0.12 }
+    );
+    // Cortocircuitos junto a los cables: 8 chispas frías y un destello de 0,05 s cada ≈ 4 s (en trazo, nunca en esfera).
+    [[-6.6, 4.9, zV + 20], [6.6, 4.9, zV + 34], [-6.6, 4.9, zV + 48]].forEach(function (q, i) {
+      if (q[2] > g.zIni - 2) return;
+      const f = faseFx(i + 31), s = q[0] < 0 ? 1 : -1;
+      ambiente.push(
+        { clase: "cortocircuito", n: 8, modo: "rafaga", tipo: "chispa", p: q, fase: f, periodo: 4.0, rafaga: 0.05, ranuras: 8,
+          v: [s * 0.6, -0.6, 0], vv: [1.8, 1.2, 1.8], g: 9.8, arrastre: 0.5, vida: [0.4, 0.7], tam: [0.025, 0.025], tau: 0.05, color: 0xbfe0ff, k: 1.6, alfa: 1, banderas: ["rebote"] },
+        { clase: "destello", n: 1, modo: "estatico", tipo: "halo", p: q, gate: [4.0, 0.05, f * 4.0], vida: [1, 1], tam: [0.7, 0.7], color: 0xbfe0ff, k: 1.5 }
+      );
+    });
+    return { haces: haces, laminas: laminas, ambiente: ambiente, envoltura: [40, 0], luzDir: [0, -0.15, 1], hg: 0.6 };
+  }
+
+  function fxDatosArena(sol) {
+    const ambiente = [], laminas = [];
+    ambiente.push(
+      // Ceniza con viento +x (claros y oscuros que aletean); nada oscuro junto al Coloso (D7).
+      { clase: "ceniza", n: 6000, mezcla: "capa", p: [0, 9, 0], x: [25, 5, 25], v: [0, -0.15, 0], vv: [0.05, 0.05, 0.05], vida: [30, 45], aleteo: 0.45, viento: 1,
+        tam: [0.08, 0.16], color: [0x8a7a6a, 0xc8b2a4, 0x5e4a44], alfa: 0.6, claros: true, banderas: ["envolver", "coloso"] },
+      // Ceniza en vuelo: trazos cortos que dibujan el viento.
+      { clase: "cenizaVuelo", n: 1500, mezcla: "capa", tipo: "serpentina", p: [0, 4.5, 0], x: [22, 4, 22], v: [1.6, -0.1, 0.2], vv: [0.4, 0.1, 0.4], vida: [3, 6], viento: 1, aleteo: 0.3,
+        tau: 0.14, tam: [0.025, 0.045], color: [0xc8b2a4, 0x8a7a6a], alfa: 0.55, claros: true, banderas: ["envolver", "coloso"] },
+      // Brasas que suben de las grietas exteriores (r > 22); en F2, el doble.
+      { clase: "brasas", n: 1500, modo: "anular", tipo: "brasa", p: [0, 0, 0], x: [22.5, 32, 0.3], v: [0, 0.7, 0], vv: [0.15, 0.25, 0.15], vida: [6, 10], viento: 0.8,
+        tam: [0.08, 0.14], color: 0xff8a4c, k: 3.0, alfa: 0.9, banderas: ["coloso"] },
+      { clase: "brasasF2", n: 1500, modo: "anular", tipo: "brasa", p: [0, 0, 0], x: [22.5, 32, 0.3], v: [0, 0.9, 0], vv: [0.15, 0.3, 0.15], vida: [6, 10], viento: 0.8,
+        tam: [0.08, 0.14], color: 0xff8a4c, k: 3.0, alfa: 0.9, banderas: ["coloso", "f2"] },
+      // Serpentinas de arena rasante (y < 0,6), estiradas con el viento; nunca junto al jugador ni en la caja del Coloso.
+      { clase: "serpentinas", n: 1200, mezcla: "capa", tipo: "serpentina", p: [0, 0.3, 0], x: [25, 0.25, 25], v: [1.8, 0, 0], vv: [0.4, 0, 0.4], vida: [2, 4], viento: 1,
+        tau: 0.5, tam: [0.05, 0.09], color: 0xa08070, alfa: 0.3, banderas: ["envolver", "rasante"] },
+      // Dos remolinos de polvo a ±40 m, de 18 m de alto (hélice analítica).
+      { clase: "remolino", n: 150, modo: "remolino", mezcla: "capa", tipo: "humo", p: [-40, 0, -16], x: [3.0, 18, 1.4], vida: [6, 9], tam: [0.6, 1.2], crece: 1.6, color: 0xa08070, alfa: 0.25 },
+      { clase: "remolino", n: 150, modo: "remolino", mezcla: "capa", tipo: "humo", p: [40, 0, -16], x: [3.0, 18, -1.2], vida: [6, 9], tam: [0.6, 1.2], crece: 1.6, color: 0xa08070, alfa: 0.25 },
+      // F3: vórtice de 800 brasas en espiral hacia el núcleo, que mueren a r ≥ 1,5 m de él.
+      { clase: "vortice", n: 800, modo: "vortice", tipo: "brasa", p: [0, 0, 0], x: [9, 2.5, 2.4], vida: [2.5, 4], tam: [0.05, 0.08], color: 0xff8a4c, k: 2.0, alfa: 0.95 }
+    );
+    // Capas de aire (T2.7): tres cortinas de ceniza orientadas al centro y seis láminas de polvo rasante.
+    [[62, -0.42], [78, 0.05], [92, 0.38]].forEach(function (q) {
+      const r = q[0], t = q[1];
+      laminas.push({ tipo: "cortina", capa: true, p: [r * Math.sin(t), 13.5, -r * Math.cos(t)], eu: [Math.cos(t), 0, Math.sin(t)], ev: [0, 1, 0], w: 35, h: 14, color: 0x8a6a64, k: 1 });
+    });
+    [[16, -0.9, 0.2], [18, 0.8, 0.45], [26, -0.3, 0.7], [28, 0.35, 0.15], [12, 2.4, 0.35], [14, -2.5, 0.55]].forEach(function (q) {
+      laminas.push({ tipo: "rasante", capa: true, p: [q[0] * Math.sin(q[1]), q[2], -q[0] * Math.cos(q[1])], eu: [1, 0, 0], ev: [0, 0, 1], w: 20, h: 6, color: 0xa08070, k: 1 });
+    });
+    return { haces: [], laminas: laminas, ambiente: ambiente, viento: [1.2, 0, 0], envoltura: [50, 50], luzDir: [-sol[0], -sol[1], -sol[2]] };
+  }
+
   // ---------------------------------------------------------------- partida
 
   // Calidad automática entre partidas (D4, D16): true en cuanto una partida fuera del modo de prueba mide dos ventanas
@@ -3701,6 +4631,14 @@
     let luzRelleno = null, matPuntos = null, matsArte = null, animarArte = null, cieloArte = null, cieloSector = null;
     // Módulos de calidad alta (wow §3.1): null en baja y en node. fuenteSector: fuente de rayos del sector montado.
     let foto = null, cielo = null, materia = null, cuerpoFoto = null, fuenteSector = null, nivelEscalon = 0, generacion = 0;
+    // Tanda 2 (wow §3.3): motor de partículas y atmósfera. Solo existe con FOTO (alta); en baja, tras una bajada y en
+    // node es null. Lee el estado por ctxFx (solo lectura) y nunca llama a rng().
+    let fx = null;
+    const ctxFx = {
+      tiempo: function () { return tiempo; }, enemigos: function () { return enemigos; }, plasmas: function () { return plasmas; },
+      municion: function () { return municion; }, jugador: function () { return jugador; }, coloso: function () { return coloso; },
+      pickups: function () { return pickups; }, escena: function () { return escena; },
+    };
     let aditivoSector = null;     // FOTO: clon de mats.aditivo con el factor de ADITIVO_FOTO del sector montado
     let clavePintada = null, ultimoPintado = -Infinity;   // pintado bajo demanda en prueba (§3.6)
     let vallaPintado = null;                               // valla (fenceSync) del último pintado en prueba
@@ -4285,6 +5223,7 @@
       }
       if (cielo && cielo.malla.visible && cieloSector) cieloArte = cieloSector;   // la arena vuelve al cielo por franjas
       soltarValla();
+      liberarFx();
       if (foto) foto.liberar();
       if (cielo) { escena.remove(cielo.malla); cielo.liberar(); }
       if (materia) materia.liberar();
@@ -4365,7 +5304,34 @@
         claros: clarosBalas(), fuenteP: fuentePuerta(),
         neutro: prueba && typeof globalThis !== "undefined" && !!globalThis.__cenizaFotoNeutro,
         suaves: !prueba || (typeof globalThis !== "undefined" && !!globalThis.__cenizaRayosSuaves),   // ronda 4, b3
+        fx: fx ? pintarCapasFx : null,
       });
+    }
+
+    // Tanda 2 (wow §3.2): pases P0b y P0d dentro de rtEscena, tras la escena. P0b: partículas, haces y calcas de luz
+    // (escena FX, sin borrar; con MSAA leen la profundidad resuelta para suavizarse). P0d: balas y telégrafos (capa 2)
+    // encima de todo lo de FX, para que ninguna partícula los tape (D7). Solo visual.
+    function pintarCapasFx() {
+      const rt = foto.rtEscena;
+      fx.actualizar(camara, { niebla: escena.fog, luzSol: luzSol, hemi: luzHemi });
+      fx.pintar(camara, foto.samples() ? rt.depthTexture : null, rt.width, rt.height);
+      if (!balas.length && !telegrafos.length) return;
+      const fondo = escena.background, antes = escena.onBeforeRender, auto = escena.matrixWorldAutoUpdate, capas = camara.layers.mask, ac = renderer.autoClear;
+      escena.background = null; escena.onBeforeRender = function () {}; escena.matrixWorldAutoUpdate = false;
+      camara.layers.set(2); renderer.autoClear = false;
+      try { renderer.render(escena, camara); } finally {
+        escena.background = fondo; escena.onBeforeRender = antes; escena.matrixWorldAutoUpdate = auto; camara.layers.mask = capas; renderer.autoClear = ac;
+      }
+    }
+
+    // Libera el motor FX (bajada a la ruta directa, fallo de FOTO o destruir): balas y telégrafos vuelven a la capa 0.
+    function liberarFx() {
+      if (!fx) return;
+      try { fx.liberar(); } catch (err) { /* sin contexto */ }
+      fx = null;
+      for (const b of balas) b.malla.traverse(function (o) { o.layers.set(0); });
+      for (const t of telegrafos) t.malla.layers.set(0);
+      if (canvas) delete canvas.dataset.fxDiag;
     }
 
     function iniciarRender() {
@@ -4421,6 +5387,14 @@
           fallaFoto();
         }
       }
+      // Motor FX (tanda 2) con FOTO. Las luces se ven también desde la capa 2 (pase P0d de balas y telégrafos): así el
+      // estado de luces, y con él la clave de programa de sus materiales, es el mismo que en la pasada principal.
+      if (foto) {
+        try {
+          fx = crearFx(renderer, { reducir: reducirMovimiento, ctx: ctxFx });
+          [luzHemi, luzSol, luzRelleno].forEach(function (l) { l.layers.enable(2); });
+        } catch (err) { fx = null; }
+      }
       // El primer ajuste con FOTO crea los render targets (ronda 2, M6): si falla, ruta directa.
       try { ajustarTamano(); } catch (err) { if (!foto) throw err; fallaFoto(); ajustarTamano(); }
     }
@@ -4471,7 +5445,8 @@
     // Monta un constructor de ARTE: geometría, puertas y un Points de partículas y halos (alta); animarArte lo anima.
     function montarArte(r) {
       const alta = calidad === "alta";
-      if (alta) {
+      if (alta && fx) fx.montar(r, def.id, tiempo, (semillaDecor ^ 0x51ed ^ (indice << 8)) >>> 0);   // sin THREE.Points
+      else if (alta) {
         const pts = crearPuntosArte(r.particulas, r.halos, crearRng((semillaDecor ^ 0x51ed ^ (indice << 8)) >>> 0), matPuntos);
         if (pts) r.grupo.add(pts);
       }
@@ -4504,7 +5479,7 @@
         sh.fragmentShader = "varying float vProfAd;\nuniform vec3 uCercaAd;\n" + sh.fragmentShader.replace("#include <opaque_fragment>", "#include <opaque_fragment>\n  gl_FragColor.rgb *= mix(uCercaAd.z, 1.0, smoothstep(uCercaAd.x, uCercaAd.y, vProfAd));");
       };
       aditivoSector.customProgramCacheKey = function () { return "aditivoFoto"; };
-      return Object.assign({}, matsArte, { aditivo: aditivoSector });
+      return Object.assign({}, matsArte, { aditivo: aditivoSector, fx: !!fx });
     }
 
     function montarPasillo(d) {
@@ -4650,6 +5625,7 @@
       const p = puertas[k];
       p.malla.visible = p.cerrada;
       p.malla.position.z = p.z + (p.cerrada && trasera ? DESPLAZAMIENTO_PUERTA_TRASERA : 0);
+      if (fx) fx.puerta(p);   // tanda 2 (T2.9): solo lee la puerta
     }
 
     function contarOleada(k) {
@@ -5061,6 +6037,7 @@
       if (guiado) malla.add(new THREE.Mesh(geo.destello, matsArte.lejos));
       malla.position.copy(origen); malla.quaternion.setFromUnitVectors(EJE_Z, dirBala.copy(vel).normalize());
       escenario.add(malla);
+      if (fx) malla.traverse(function (o) { o.layers.set(2); });   // pase P0d: encima de las partículas (solo visual)
       balas.push({
         malla: malla, pos: origen.clone(), prev: origen.clone(), vel: vel,
         velocidad: velocidad, dano: dano, vida: vida || VIDA_BALA, guiado: !!guiado, muerta: false,
@@ -5110,6 +6087,7 @@
       malla.rotation.x = -Math.PI / 2;
       malla.position.set(x, 0.05, z);
       escenario.add(malla);
+      if (fx) malla.layers.set(2);   // pase P0d (solo visual)
       telegrafos.push({ malla: malla, x: x, z: z, t: AVISO_PULSO, hecho: false });
     }
 
@@ -5616,6 +6594,7 @@
       indice = idx;
       def = DEFINICION[idx];
       arena = def.id === "COLOSO";
+      if (fx) fx.vaciar();
       if (escenario) desmontar(escenario);
       escenario = new THREE.Group();
       escena.add(escenario);
@@ -5692,6 +6671,7 @@
         escena.add(testigos);
         // Ronda 2, M6: si la compilación con FOTO lanza, ruta directa.
         if (foto) { try { foto.compilar(escena, camara); } catch (err) { fallaFoto(); renderer.compile(escena, camara); } } else renderer.compile(escena, camara);
+        if (fx && foto) { try { fx.compilar(camara, foto.rtEscena); } catch (err) { liberarFx(); } }
         escena.remove(testigos);
       }
     }
@@ -6170,6 +7150,7 @@
       if (!arena && !terminado) actualizarSector();
       if (jugador.destello > 0) jugador.destello = Math.max(0, jugador.destello - dt);
       if (coloso && !coloso.muerto) animarColoso(coloso, dt);
+      if (fx) fx.paso();   // tanda 2: eventos visuales por tic (solo lee el estado)
       if (foto) foto.fila(claveFoto(), Math.round(tiempo * 60));   // solo lee el estado: transición de 2 s por tics
       actualizarHUD();
     }
@@ -6374,7 +7355,7 @@
           }
           clavePintada = clave; ultimoPintado = ahora;
           vallaPintado = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush();
-          if (prueba) canvas.dataset.pintado = clave; else medirFotograma(ahora);
+          if (prueba) { canvas.dataset.pintado = clave; if (fx) canvas.dataset.fxDiag = JSON.stringify(fx.diag()); } else medirFotograma(ahora);
         }
       } else if (renderer) { renderer.render(escena, camara); medirFotograma(ahora); }
     }
@@ -6473,6 +7454,7 @@
       efectos = [];
       telegrafos = [];
       coloso = null;
+      liberarFx();
       if (foto) foto.liberar();
       if (cielo) cielo.liberar();
       if (materia) materia.liberar();
