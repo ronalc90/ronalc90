@@ -371,7 +371,7 @@
     // Barra del Coloso: vida de la fase (marcas en 1/3 y 2/3) y, en la fase 2, la de cada brazo.
     // Ronda 3 (A3): la barra del Coloso con la sombra apilada de .ceniza3d-sup y un fondo elíptico que se funde (el cielo
     // de la arena es claro detrás).
-    ".ceniza3d-coloso{display:none;position:absolute;top:70px;left:50%;transform:translateX(-50%);width:min(420px,60%);text-align:center;text-shadow:0 0 2px #000,0 0 2px #000,0 0 4px #000,0 0 8px rgba(0,0,0,.85),0 1px 3px #000;background:radial-gradient(closest-side,rgba(6,8,12,.5),rgba(6,8,12,.3) 60%,rgba(6,8,12,0))}",
+    ".ceniza3d-coloso{display:none;position:absolute;top:70px;left:50%;transform:translateX(-50%);width:min(420px,60%);text-align:center;text-shadow:0 0 2px #000,0 0 2px #000,0 0 4px #000,0 0 8px rgba(0,0,0,.85),0 1px 3px #000}",
     ".ceniza3d-coloso-titulo{font-size:12px;font-weight:700;letter-spacing:.04em;margin-bottom:3px}",
     ".ceniza3d-coloso-barra{position:relative;height:8px;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.35);border-radius:3px;overflow:hidden}",
     ".ceniza3d-coloso-relleno{height:100%;width:100%;background:#9c7cff}",
@@ -465,8 +465,12 @@
     const v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3(), c = new THREE.Color();
     const e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
     let capa = -1, desgaste = 0;
+    // Ronda 4 (b2): si pintar devuelve un número, es el factor HDR de FOTO de ese vértice; se aplica y se apunta en
+    // geometry.userData.hdr ([vértice, factor, …]) para que la bajada en caliente (bajarFoto) lo pueda deshacer.
+    const HD = [];
     const punto = function (pintar) {
-      pintar(c, v, n); P.push(v.x, v.y, v.z); K.push(c.r, c.g, c.b); if (conNormales) N.push(n.x, n.y, n.z);
+      const f = pintar(c, v, n); if (typeof f === "number" && f !== 1) { HD.push(P.length / 3, f); c.multiplyScalar(f); }
+      P.push(v.x, v.y, v.z); K.push(c.r, c.g, c.b); if (conNormales) N.push(n.x, n.y, n.z);
       if (conSup) S.push(typeof capa === "function" ? capa(v) : capa, desgaste);   // capa: número o función del punto
     };
     function poner(geo, m, pintar) {
@@ -508,6 +512,7 @@
       if (conNormales) g.setAttribute("normal", new THREE.Float32BufferAttribute(N, 3));
       g.setAttribute("color", new THREE.Float32BufferAttribute(K, 3)); g.setIndex(I);
       if (conSup) g.setAttribute("aSup", new THREE.Float32BufferAttribute(S, 2));
+      if (HD.length) g.userData.hdr = Float32Array.from(HD);
       // Esfera envolvente como computeBoundingSphere (centro de la caja, radio al vértice más lejano), sobre el array.
       const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
       for (let i = 0; i < P.length; i += 3) for (let k = 0; k < 3; k++) { const x = P[i + k]; if (x < mn[k]) mn[k] = x; if (x > mx[k]) mx[k] = x; }
@@ -752,7 +757,8 @@
     }, [0, -1, 0]), null, function (c, p) {
       const k = 1 - sat01(Math.abs(p.x) / 6.2);
       c.copy(hieloFilo).lerp(hieloLuz, Math.pow(k, 1.6) * (0.86 + 0.14 * Math.sin(p.x * 2.3 + Math.sin(p.z * 0.31) * 2.5)));
-      c.multiplyScalar((0.8 + 0.2 * cerca(p.z)) * (hdr ? 1 + 0.5 * Math.pow(k, 4) : 1));   // grieta de luz: 1,3 en el centro
+      c.multiplyScalar(0.8 + 0.2 * cerca(p.z));
+      if (hdr) return 1 + 0.5 * Math.pow(k, 4);   // grieta de luz: 1,3 en el centro (factor HDR, ver crearFusion)
     });
     // Costillas con escarcha en la cara que mira al eje; carámbanos (> 4 m) y lámparas frías.
     const costilla = colorArte(0x2a343e), aristaC = colorArte(0x8ea4b4);
@@ -829,9 +835,9 @@
         c.copy(claro).lerp(oscuro, sat01(r * 1.05));
         c.lerp(coronaEsc, 0.6 * suave(0.66 + 0.07 * Math.sin(ang * 7 + 1.3) + 0.04 * Math.sin(ang * 17), 0.98, r));
         if (p.y < 0.5) c.lerp(zocaloEsc, 0.6);
-        // Ronda 3 (M2): con FOTO, la membrana translúcida brilla con la luz fría que tiene detrás (hasta ×2,3 en el
-        // centro alto): es la fuente de los rayos de S1, dentro del encuadre habitual.
-        if (hdr) c.multiplyScalar(1 + 1.3 * Math.pow(1 - suave(0.0, 0.8, Math.hypot(p.x / 7.5, (p.y - 3.4) / 4.5)), 1.5));
+        // Ronda 3 (M2): con FOTO, la membrana translúcida brilla con la luz fría que tiene detrás (ronda 4, b6: hasta ×2,2
+        // en el centro alto; con ×2,3 el fondo del explorador pasaba de la banda D1): es la fuente de los rayos de S1.
+        if (hdr) return 1 + 1.2 * Math.pow(1 - suave(0.0, 0.8, Math.hypot(p.x / 7.5, (p.y - 3.4) / 4.5)), 1.5);   // factor HDR (crearFusion)
       });
       // Escarcha del marco hacia dentro (centro limpio): grietas en zigzag que se ramifican, trazo claro con sombra.
       const trazo = function (x0, y0, x1, y1, w0, w1, dz, pint) {
@@ -1078,7 +1084,7 @@
       obra.poner(new THREE.CylinderGeometry(0.14, 0.56, 0.42, 6, 1, true), matPieza(x, 5.15, z), pintarArista(0x2a2420, 0x6a5240, [0, 1, 0], 0.6));
       (fundida ? obra : em).poner(new THREE.CircleGeometry(0.54, 6), matPieza(x, 4.95, z, Math.PI / 2, 0, 0), fundida ? pintarPlano(0x6a4a30) : function (c, p) {
         c.setHex(0xfff0cc).lerp(colorArte(0xe09850), sat01(Math.hypot(p.x - x, p.z - z) / 0.54));
-        if (hdr) c.multiplyScalar(4 - 2.6 * sat01(Math.hypot(p.x - x, p.z - z) / 0.54));
+        if (hdr) return 4 - 2.6 * sat01(Math.hypot(p.x - x, p.z - z) / 0.54);   // factor HDR (crearFusion)
       });
       halos.push(fundida ? { p: [x, 4.9, z], color: 0xffb347, tam: 0.9, brillo: 0.2, pulso: 0.15 } : { p: [x, 4.9, z], color: 0xffb347, tam: 1.3, brillo: 0.7 });
       if (alta && !fundida) {
@@ -1337,7 +1343,7 @@
       if (t > 0.5) c.copy(cieloMed).lerp(cieloAlto, (t - 0.5) * 2); else c.copy(cieloBajo).lerp(cieloMed, t * 2);
       const ds = Math.hypot(p.x - 1.9, p.y - (YO - 0.4));
       c.lerp(sol, Math.exp(-ds * ds / 0.6) * 0.9); c.multiplyScalar(1 - 0.15 * sat01(Math.abs(p.x) / XO));
-      if (hdr) c.multiplyScalar(1.2 + 4.8 * Math.pow(Math.exp(-ds * ds / 0.6), 2));
+      if (hdr) return 1.2 + 4.8 * Math.pow(Math.exp(-ds * ds / 0.6), 2);   // factor HDR (crearFusion)
     });
     const duna = (x) => YO - 1.5 + 0.3 * Math.sin(x * 0.9 + 0.5) + 0.14 * Math.sin(x * 2.3 + 1.1);
     lejos.poner(superficie(16, 1, function (u, v, p) {
@@ -1574,7 +1580,7 @@
         const jj = j;
         em.cuadro([[a[0] - ox, ya, a[1] - oz], [a[0] + ox, ya, a[1] + oz], [b[0] + ox * 0.7, yb, b[1] + oz * 0.7], [b[0] - ox * 0.7, yb, b[1] - oz * 0.7]], [0, 1, 0],
           // FOTO: brasa ≤ 1,3 y un tramo apagado por grieta (ronda 1, b6: la línea continua competía con el telégrafo)
-          function (c) { c.copy(brasa).lerp(brasaFria, jj / 6); if (hdr) c.multiplyScalar(jj === 3 ? 1 : 3.9 - 2.6 * jj / 6); });
+          function (c) { c.copy(brasa).lerp(brasaFria, jj / 6); if (hdr) return jj === 3 ? 1 : 3.9 - 2.6 * jj / 6; });
         r = r1; t = t1;
       }
     }
@@ -2373,7 +2379,7 @@
   // Altura y detalle procedurales por tipo (wow §8.1 «procedural en tiempo de ejecución»).
   function capaProcedural(tipo, N) {
     const alt = new Float32Array(N * N), det = new Float32Array(N * N);
-    const n = fbm(N, 4, 4, 0x5eed + tipo.length * 131);
+    const n = fbm(N, 4, 4, 0x5eed + tipo.length * 131), ondasRuido = tipo === "ondas" ? fbm(N, 3, 3, 0x0bd5) : null;
     for (let y = 0; y < N; y++) {
       for (let x = 0; x < N; x++) {
         const i = y * N + x, u = x / N, v = y / N;
@@ -2397,7 +2403,10 @@
           let rem = 0; for (const q of [[0.06, 0.06], [0.94, 0.06], [0.06, 0.94], [0.94, 0.94], [0.5, 0.06], [0.5, 0.94], [0.06, 0.5], [0.94, 0.5]]) rem = Math.max(rem, 1 - suave(0.008, 0.016, Math.hypot(u - q[0], v - q[1])));
           h = 0.5 - 0.35 * junta + 0.4 * rem + (n[i] - 0.5) * 0.3; d = 0.5 - 0.2 * junta + 0.15 * rem + (n[i] - 0.5) * 0.4;
         } else if (tipo === "ondas") {   // rizos de viento de 0,35 m
-          const o = Math.sin((u * 4 + 0.35 * n[i]) * Math.PI * 2); h = 0.5 + 0.4 * o; d = 0.5 + 0.12 * o + (n[i] - 0.5) * 0.2;
+          // Ronda 4 (b5): sin «pana» a ras de suelo. Las crestas se curvan (fase con el ruido y una onda en v), cambian de
+          // paso a lo largo de la tesela y se cortan en tramos (amplitud con un segundo ruido): la tesela no da franjas rectas.
+          const n2 = ondasRuido[i], fase = u * 4 + 0.9 * (n[i] - 0.5) + 0.22 * Math.sin((v * 2 + u) * Math.PI * 2) + 0.12 * Math.sin((v * 3 - u * 2) * Math.PI * 2);
+          const o = Math.sin(fase * Math.PI * 2) * (0.25 + 0.75 * suave(0.35, 0.65, n2)); h = 0.5 + 0.4 * o; d = 0.5 + 0.12 * o + (n[i] - 0.5) * 0.2;
         } else if (tipo === "cuero") {   // cuero gastado: arrugas de celdas pequeñas
           const r = fbmPunto(u * 24, v * 24); h = 0.5 + 0.5 * (r - 0.5) + (n[i] - 0.5) * 0.3; d = 0.5 + 0.35 * (r - 0.5) + (n[i] - 0.5) * 0.3;
         } else if (tipo === "suciedad") {
@@ -2782,10 +2791,10 @@
     S1: { ev: 0, bloom: 0.08, rayos: [0xdce9f2, 0.28], aire: [0xdce9f2, 0], anam: [0xdce9f2, 0.06], lut: [0x1c2a36, 0xeef4f8, 0.88, 1.08, 0.15], vin: 0.20, inf: 0, rim: [0xdce9f2, 0], tapado: 0, ru: [0.6, 160, 1], sup: 0.15, sc: 1, go: 1, de: 0.985, gu: 0.5 },
     S2: { ev: 0, bloom: 0.14, rayos: [0xffd9a6, 0.28], aire: [0xffd9a6, 0], anam: [0xffb347, 0.08], lut: [0x1e1a24, 0xffd9a0, 1.02, 1.12, 0], vin: 0.26, inf: 0, rim: [0xffb866, 0], tapado: 0, ru: [1.2, 1.0, 0], sup: 0.15, go: 0.7, de: 0.95 },
     S3: { ev: 0, bloom: 0.16, rayos: [0xff9a5c, 0.40], aire: [0xff9a5c, 0.08], anam: [0xff9a5c, 0.10], lut: [0x2a1610, 0xffe2c0, 1.0, 1.05, 0], vin: 0.30, inf: 0, rim: [0xffb07a, 0], tapado: 0, ru: [0.2, 48, 1], sup: 0, cu: 0.62, bu: 1.35, go: 1, de: 0.99 },
-    F1: { ev: 0, bloom: 0.18, rayos: [0xffd0a0, 0.50], aire: [0xff8a5c, 0.06], anam: [0xff6a3a, 0.10], lut: [0x2a1a22, 0xffb48a, 0.95, 1.15, 0], vin: 0.28, inf: 0.10, rim: [0xff9a6c, 0.55], tapado: 0, ru: [0.55, 300, 0], sup: 0, go: 1, de: 0.985, tl: 0.44 },
-    F2: { ev: 0, bloom: 0.18, rayos: [0xffc890, 0.40], aire: [0xff8a5c, 0.35], anam: [0xff6a3a, 0.10], lut: [0x24121a, 0xff9a6c, 1.05, 1.2, 0], vin: 0.28, inf: 0.10, rim: [0xff7a40, 0.55], tapado: 0.6, ru: [0.55, 240, 0], sup: 0, go: 1, de: 0.985, tl: 0.44 },
-    F3: { ev: 0.15, bloom: 0.25, rayos: [0xffb070, 0.9], aire: [0xffb070, 0.35], anam: [0xff6a3a, 0.10], lut: [0x2e1a14, 0xffd58a, 1.1, 1.15, 0], vin: 0.28, inf: 0.10, rim: [0xff9a6c, 0.55], tapado: 0.3, ru: [1.2, 18, 0], sup: 0, go: 1, de: 0.975, tl: 0.34, co: 0.36 },
-    VIC: { ev: 0, bloom: 0.15, rayos: [0xff8a5c, 0.25], aire: [0xff8a5c, 0.25], anam: [0xff6a3a, 0.06], lut: [0x3a2e30, 0xe8d8c4, 0.6, 0.95, 0], vin: 0.30, inf: 0.10, rim: [0xff9a6c, 0.35], tapado: 0.3, ru: [0.55, 80, 0], sup: 0, go: 1, de: 0.985, tl: 0.34 },
+    F1: { ev: 0, bloom: 0.18, rayos: [0xffd0a0, 0.50], aire: [0xff8a5c, 0.06], anam: [0xff6a3a, 0.10], lut: [0x2a1a22, 0xffb48a, 0.95, 1.15, 0], vin: 0.28, inf: 0.10, rim: [0xff9a6c, 0.55], tapado: 0, ru: [0.55, 300, 0], sup: 0, go: 1, de: 0.985, tl: 0.55, tw: 0.08 },
+    F2: { ev: 0, bloom: 0.18, rayos: [0xffc890, 0.40], aire: [0xff8a5c, 0.35], anam: [0xff6a3a, 0.10], lut: [0x24121a, 0xff9a6c, 1.05, 1.2, 0], vin: 0.28, inf: 0.10, rim: [0xff7a40, 0.55], tapado: 0.6, ru: [0.55, 240, 0], sup: 0, go: 1, de: 0.985, tl: 0.55, tw: 0.08 },
+    F3: { ev: 0.15, bloom: 0.25, rayos: [0xffb070, 0.9], aire: [0xffb070, 0.35], anam: [0xff6a3a, 0.10], lut: [0x2e1a14, 0xffd58a, 1.1, 1.15, 0], vin: 0.28, inf: 0.10, rim: [0xff9a6c, 0.55], tapado: 0.3, ru: [1.2, 200, 0], sup: 0, go: 1, de: 0.975, tl: 2.0, tw: 0.2, tr: 0.15, co: 0.36 },
+    VIC: { ev: 0, bloom: 0.15, rayos: [0xff8a5c, 0.25], aire: [0xff8a5c, 0.25], anam: [0xff6a3a, 0.06], lut: [0x3a2e30, 0xe8d8c4, 0.6, 0.95, 0], vin: 0.30, inf: 0.10, rim: [0xff9a6c, 0.35], tapado: 0.3, ru: [0.55, 80, 0], sup: 0, go: 1, de: 0.985, tl: 0.45, tw: 0.1 },
   });
 
   // Translúcidos aditivos en lineal (T1.1, §3.3 «Mezcla en lineal»; ronda 1, A2): factor de color por sector para que la
@@ -2793,8 +2802,8 @@
   // Ronda 2 (M3): [factor, cerca0, cerca1, mínimo]: además del factor, los aditivos se atenúan cerca de la cámara (§2.7)
   // hasta «mínimo» por debajo de cerca0 m y del todo a cerca1 m (en S2 el cono cercano se calibra aparte del lejano).
   const ADITIVO_FOTO = congelar({ S1: [8, 1, 4, 0], S2: [18, 3, 8, 0.33], S3: [8, 1, 4, 0], COLOSO: [1, 1, 4, 0] });
-  const FOCO_NUCLEO_K = 0.2;
-  const N_CLAROS = 16;         // ronda 3, A1: balas enemigas con «claro» (sin aire ni rayos detrás) en la composición   // estría del núcleo F3 frente a la del ojo (ronda 2, M5: banda ≤ +6 fuera de ±10 % del ancho)
+  const FOCO_NUCLEO_K = 0.2;   // estría del núcleo F3 frente a la del ojo (ronda 2, M5: banda ≤ +6 fuera de ±10 % del ancho)
+  const N_CLAROS = 16;         // ronda 3, A1: balas enemigas con «claro» (sin aire ni rayos detrás) en la composición
 
   // Escalón de resolución (wow §3.4, T1.16): función pura. nivel 0 = alta completa; 1 = escala 0,7 sin MSAA y rayos de
   // 16 + 16; 2 = calidad baja. lentas: veredictos «lento» seguidos (2 ventanas de 4 s con mediana > 28 ms). Solo baja.
@@ -2930,11 +2939,11 @@
     };
 
     // ---- render targets (se rehacen con tamano)
-    let W = 0, H = 0, rtEscena = null, rtLDR = null, bloom = [], rtR = [], rtA = [];
+    let W = 0, H = 0, rtEscena = null, rtLDR = null, bloom = [], rtR = [], rtA = [], rtM = [], mediaI = 0, mediaTic = null;
     const NIVELES = 6;
     function liberarRTs() {
-      [rtEscena, rtLDR].concat(bloom, rtR, rtA).forEach(function (rt) { if (rt) { if (rt.depthTexture) rt.depthTexture.dispose(); rt.dispose(); } });
-      rtEscena = rtLDR = null; bloom = []; rtR = []; rtA = [];
+      [rtEscena, rtLDR].concat(bloom, rtR, rtA, rtM).forEach(function (rt) { if (rt) { if (rt.depthTexture) rt.depthTexture.dispose(); rt.dispose(); } });
+      rtEscena = rtLDR = null; bloom = []; rtR = []; rtA = []; rtM = []; mediaTic = null;
     }
     function crearRTs() {
       liberarRTs();
@@ -2945,6 +2954,9 @@
       for (let i = 0; i < NIVELES; i++) bloom.push(nuevoRT(Math.ceil(W / Math.pow(2, i + 1)), Math.ceil(H / Math.pow(2, i + 1))));
       for (let i = 0; i < 2; i++) rtR.push(nuevoRT(Math.ceil(W / 4), Math.ceil(H / 4)));
       for (let i = 0; i < 2; i++) rtA.push(nuevoRT(Math.ceil(W / 8), Math.ceil(H / 8)));
+      // Ronda 4 (b3): media de los rayos (1×1, ida y vuelta): R = media exponencial por tics, G = media de este pintado.
+      for (let i = 0; i < 2; i++) rtM.push(nuevoRT(1, 1, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }));
+      mediaTic = null;
     }
 
     // ---- texturas neutras (las de ACTIVOS cambian .value al llegar)
@@ -3037,6 +3049,20 @@
       "}",
     ].join("\n"), uRadial);
 
+    // Ronda 4 (b3): energía de los rayos. Media de la textura de rayos (16 × 16 lecturas) y su media exponencial por tics
+    // (τ 0,5 s). La composición escala los rayos por media suave / media actual (0,33–3): cuando el brazo del Coloso tapa
+    // o destapa el sol, el abanico cambia de forma en el acto pero su brillo total va despacio, sin «bombear» la pantalla.
+    const uMedia = { tSrc: { value: null }, tPrev: { value: null }, uAlfa: { value: 1 } };
+    const matMedia = mat([
+      "uniform sampler2D tSrc; uniform sampler2D tPrev; uniform float uAlfa; varying vec2 vUv;",
+      "void main() {",
+      "  float s = 0.0;",
+      "  for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) s += lumaL(texture2D(tSrc, (vec2(float(x), float(y)) + 0.5) / 16.0).rgb);",
+      "  s /= 256.0;",
+      "  gl_FragColor = vec4(mix(texture2D(tPrev, vec2(0.5)).r, s, uAlfa), s, 0.0, 1.0);",
+      "}",
+    ].join("\n"), uMedia);
+
     // Anamórfico (T1.5): muestra propia a 1/8, umbral 2,2, sin cielo ni sol (profundidad lejana); estría horizontal.
     // Ronda 2 (M4, T1.5): solo cuenta lo que cae en el disco del foco (ojo del Coloso o núcleo, proyectado en pantalla);
     // sodio, charcos, sol de la ventana, decorados y balas ya no dejan estría. Sin foco no se pinta el anamórfico.
@@ -3069,28 +3095,29 @@
     // Composición final (§3.2 P5): aberración, sombra de post, aire, bloom con suciedad de lente, anamórfico y rayos,
     // exposición, tono «Ceniza», sRGB, LUT A/B, viñeta con degradado inferior, grano, tramado y pausa.
     const uCompo = {
-      tEsc: { value: null }, tProf: { value: null }, tBloom: { value: null }, tRayos: { value: null }, tAnam: { value: null },
+      tEsc: { value: null }, tProf: { value: null }, tBloom: { value: null }, tRayos: { value: null }, tAnam: { value: null }, tMedia: { value: null }, uMediaOn: { value: 0 },
       tLutA: { value: lutIdentidad }, tLutB: { value: lutIdentidad }, uMezcla: { value: 1 }, tLente: { value: gris },
       tSombra: { value: gris }, uSombraPV: { value: new THREE.Matrix4() }, uSombraOn: { value: 0 }, uSolDir: { value: new THREE.Vector3(0, 1, 0) },
       uInvPV: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() }, uCerca: { value: 0.1 }, uLejos: { value: 220 },
-      uBloomK: { value: 0 }, uRayosK: { value: 0 }, uRayosCol: { value: new THREE.Color() }, uAnamK: { value: 0 }, uAnamCol: { value: new THREE.Color() },
+      uBloomK: { value: 0 }, uRayosK0: { value: 0 }, uRayosCol: { value: new THREE.Color() }, uAnamK: { value: 0 }, uAnamCol: { value: new THREE.Color() },
       uAireK: { value: 0 }, uAireCol: { value: new THREE.Color() }, uFuenteDir: { value: new THREE.Vector3(0, 0, -1) },
       uEV: { value: 0 }, uVin: { value: 0 }, uInf: { value: 0 }, uAspecto: { value: 1 }, uGrano: { value: 1 }, uTic: { value: 0 },
       uAber: { value: 0 }, uTam: { value: new THREE.Vector2(1, 1) }, uPausa: { value: 0 }, uGranoAqui: { value: 1 }, uNeutro: { value: 0 },
       uFondo: { value: new THREE.Vector2(20, 90) }, uSup: { value: 0 }, uFuenteUV: { value: new THREE.Vector2(0.5, 0.5) }, uRayosArriba: { value: 0 },
       uExcl: { value: new THREE.Vector4(0.5, 0.5, 1, 1) }, uExclOn: { value: 0 },
-      uSupC: { value: 0 }, uTechoL: { value: 0 }, uCorona: { value: 0 }, uClaros: { value: Array.from({ length: N_CLAROS }, function () { return new THREE.Vector3(); }) }, uNClaros: { value: 0 },
+      uSupC: { value: 0 }, uTechoL: { value: 0 }, uTechoW: { value: 1 }, uTechoR: { value: 0.2 }, uSuaveR: { value: 0 }, uTopeMin: { value: 0.04 }, uCorona: { value: 0 }, uClaros: { value: Array.from({ length: N_CLAROS }, function () { return new THREE.Vector3(); }) }, uNClaros: { value: 0 },
     };
     const matCompo = mat([
       "uniform sampler2D tEsc; uniform sampler2D tProf; uniform sampler2D tBloom; uniform sampler2D tRayos; uniform sampler2D tAnam;",
       "uniform sampler2D tLutA; uniform sampler2D tLutB; uniform float uMezcla; uniform sampler2D tLente; uniform sampler2D tSombra;",
       "uniform mat4 uSombraPV; uniform float uSombraOn; uniform vec3 uSolDir; uniform mat4 uInvPV; uniform vec3 uCam;",
-      "uniform float uCerca; uniform float uLejos; uniform float uBloomK; uniform float uRayosK; uniform vec3 uRayosCol;",
+      "uniform float uCerca; uniform float uLejos; uniform float uBloomK; uniform float uRayosK0; uniform vec3 uRayosCol;",
+      "uniform sampler2D tMedia; uniform float uMediaOn;",
       "uniform float uAnamK; uniform vec3 uAnamCol; uniform float uAireK; uniform vec3 uAireCol; uniform vec3 uFuenteDir;",
       "uniform float uEV; uniform float uVin; uniform float uInf; uniform float uAspecto; uniform float uGrano; uniform float uTic;",
       "uniform float uAber; uniform vec2 uTam; uniform float uPausa; uniform float uGranoAqui; uniform float uNeutro;",
       "uniform vec2 uFondo; uniform float uSup; uniform vec2 uFuenteUV; uniform float uRayosArriba; uniform vec4 uExcl; uniform float uExclOn;",
-      "uniform float uSupC; uniform float uTechoL; uniform float uCorona; uniform vec3 uClaros[" + N_CLAROS + "]; uniform float uNClaros;",
+      "uniform float uSupC; uniform float uTechoL; uniform float uTechoW; uniform float uTechoR; uniform float uSuaveR; uniform float uTopeMin; uniform float uCorona; uniform vec3 uClaros[" + N_CLAROS + "]; uniform float uNClaros;",
       "varying vec2 vUv;",
       "vec3 aSRGB(vec3 c) { c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }",
       "vec3 lut(sampler2D t, vec3 c) {",
@@ -3098,6 +3125,8 @@
       "  vec2 uv = vec2((c.r + 0.5) / 1024.0, (c.g + 0.5) / 32.0);",
       "  return mix(texture2D(t, uv + vec2(b0 / 32.0, 0.0)).rgb, texture2D(t, uv + vec2(b1 / 32.0, 0.0)).rgb, fb);",
       "}",
+      // Ronda 4 (A2): hombro exponencial monótono hacia el techo t, lineal hasta k (lo usa el techo de aire y rayos).
+      "float hombro(float x, float k, float t) { return x <= k ? x : k + (t - k) * (1.0 - exp(-(x - k) / max(t - k, 1e-4))); }",
       "vec3 tono(vec3 x) {",   // «Ceniza»: lineal hasta 0,7; hombro exponencial; el núcleo muy caliente se quema a blanco
       "  float m = maxc(x); if (m <= 0.7) return x;",
       "  float mp = 0.7 + 0.3 * (1.0 - exp(-(m - 0.7) / 0.3)); vec3 y = x * (mp / m);",
@@ -3152,28 +3181,45 @@
       "  float fondoR = max(fondo, uRayosArriba * smoothstep(uFuenteUV.y + 0.06, uFuenteUV.y + 0.14, uv.y) * smoothstep(3.0, 8.0, dist) * clamp(e.a, 0.0, 1.0) * excl);",
       // Ronda 3 (M4): con el núcleo de fuente (F3), corona de rayos también sobre lo cercano (la jaula del Coloso) en un
       // radio uCorona alrededor de la fuente: los barrotes por delante del núcleo cortan la máscara y dibujan los haces.
-      "  if (uCorona > 0.0) fondoR = max(fondoR, 1.0 - smoothstep(uCorona * 0.3, uCorona, length((uv - uFuenteUV) * vec2(uAspecto, 1.0))));",
-      "  vec3 rayos = texture2D(tRayos, uv).rgb * uRayosCol * uRayosK * fondoR;",
+      // Ronda 4 (A1): la corona va solo en el aire (alfa 1: entre los gajos y por fuera del contorno), nunca sobre los
+      // cuerpos (alfa 0): la jaula queda oscura y el núcleo destaca (§2.7, D7). Borde ancho y suave (sin embudo oscuro).
+      "  if (uCorona > 0.0) fondoR = max(fondoR, (1.0 - smoothstep(uCorona * 0.15, uCorona, length((uv - uFuenteUV) * vec2(uAspecto, 1.0)))) * clamp(e.a, 0.0, 1.0));",
+      // Ronda 4 (A1): en F3, lejos del núcleo los haces se suavizan de lado a lado (5 lecturas en horizontal, a ±7 y ±14 % del alto): la
+      // sombra de la cresta del yelmo ya no sube como una columna oscura sobre la cabeza; junto al núcleo, haces nítidos.
+      "  vec3 rx = texture2D(tRayos, uv).rgb;",
+      // Ronda 4 (b3): brillo total de los rayos suavizado por tics (ver matMedia).
+      "  vec2 md = texture2D(tMedia, vec2(0.5)).rg; float uRayosK = uRayosK0 * (uMediaOn > 0.5 ? clamp((md.r + 1e-5) / (md.g + 1e-5), 0.33, 3.0) : 1.0);",
+      "  if (uSuaveR > 0.0) { float o2 = 0.07 / uAspecto;",
+      "    vec3 rb = (rx + texture2D(tRayos, uv + vec2(o2, 0.0)).rgb + texture2D(tRayos, uv - vec2(o2, 0.0)).rgb + texture2D(tRayos, uv + vec2(2.0 * o2, 0.0)).rgb + texture2D(tRayos, uv - vec2(2.0 * o2, 0.0)).rgb) * 0.2;",
+      "    rx = mix(rx, rb, uSuaveR * smoothstep(0.05, 0.16, length((uv - uFuenteUV) * vec2(uAspecto, 1.0)))); }",
+      "  vec3 rayos = rx * uRayosCol * uRayosK * fondoR;",
       "  luz += rayos;",
       // Ronda 3 (A1): «claros» alrededor de las balas enemigas proyectadas: ni aire ni rayos detrás del núcleo, que
-      // conserva su 3:1 frente al cielo (D7). Claro entero hasta 0,4 z (z en unidades del alto) y fundido ancho hasta 1,6 z
-      // (sin borde: no se lee como una burbuja oscura).
+      // conserva su 3:1 frente al cielo (D7). Ronda 4 (M1): claro pequeño y de borde corto (entero hasta 0,32 z, nada desde
+      // 0,62 z; antes 0,4–1,6 z), del tamaño del anillo de medida de D7: el fundido ancho dibujaba una burbuja gris.
       "  float claro = 1.0;",
       "  for (int i = 0; i < " + N_CLAROS + "; i++) { if (float(i) >= uNClaros) break; vec3 c = uClaros[i];",
-      "    claro *= smoothstep(c.z * 0.4, c.z * 1.6, length((uv - c.xy) * vec2(uAspecto, 1.0))); }",
+      "    claro *= smoothstep(c.z * 0.32, c.z * 0.62, length((uv - c.xy) * vec2(uAspecto, 1.0))); }",
       "  luz *= claro;",
       // Ronda 3 (A1, A2): techo de luminancia (lineal, antes del tono) de lo que aire y rayos suben el cielo: lo oscuro se
       // aclara casi entero y lo que ya pasa del techo (el halo del sol) no se aclara más y no se quema. El factor sale de la
       // media local de los rayos (5 lecturas a ±4 % del alto), no del píxel: los haces conservan su contraste con los huecos.
       "  if (uTechoL > 0.0) {",
-      "    vec2 o = vec2(0.04 / uAspecto, 0.04); vec3 rm = (texture2D(tRayos, uv + o).rgb + texture2D(tRayos, uv - o).rgb + texture2D(tRayos, uv + vec2(o.x, -o.y)).rgb + texture2D(tRayos, uv + vec2(-o.x, o.y)).rgb) * 0.25;",
-      "    rm = (rm * 0.5 + texture2D(tRayos, uv).rgb * 0.5) * uRayosCol * uRayosK * fondoR;",
-      // El techo baja un 22 % lejos de la fuente (a más de 0,17–0,32 del alto): el cielo de detrás del Coloso queda en el
-      // rango de la biblia (fondo ≤ 160) y los haces junto al sol conservan su fuerza.
-      "    float tlE = uTechoL * mix(1.0, 0.78, smoothstep(0.17, 0.32, length((uv - uFuenteUV) * vec2(uAspecto, 1.0))));",
-      "    float l0 = lumaL(col), lm = lumaL(luz - rayos * claro + rm * claro), hueco = max(tlE - l0, 0.0) * (1.0 - smoothstep(tlE * 0.5, tlE * 0.75, l0));",   // y menos aún sobre lo ya claro (halo del sol)
-      "    float x = lm / max(hueco, 1e-4); luz *= lm > 1e-5 ? hueco / pow(1.0 + x * x * x * x, 0.25) / max(hueco, 1e-4) : 1.0;",
-      "    luz = min(luz, vec3(max(tlE * 2.4 - maxc(col), 0.0)));",   // salvaguarda: ningún canal se quema por los rayos
+      "    float rS = length((uv - uFuenteUV) * vec2(uAspecto, 1.0));",
+      "    vec2 o = vec2(0.11 / uAspecto, 0.11); vec3 rm = (texture2D(tRayos, uv + o).rgb + texture2D(tRayos, uv - o).rgb + texture2D(tRayos, uv + vec2(o.x, -o.y)).rgb + texture2D(tRayos, uv + vec2(-o.x, o.y)).rgb) * 0.25;",
+      "    rm = mix(texture2D(tRayos, uv).rgb, rm, smoothstep(0.03, 0.12, rS)) * uRayosCol * uRayosK * fondoR;",
+      // Ronda 4 (A2): techo RELATIVO y monótono. Lo que suman aire y rayos se satura suavemente hacia un tope que es una
+      // fracción del cielo de debajo (uTechoL junto a la fuente, que cae a uTechoW de ella con la distancia). Así la luz
+      // crece hacia el sol, no se corta sobre lo ya claro (el «foso» de r3) y el total nunca invierte el orden de
+      // luminancias: más cielo debajo o más luz dan siempre más total. El factor sale de la media local de los rayos
+      // (los haces conservan su contraste con los huecos).
+      "    float l0 = lumaL(col), lm = lumaL(luz - rayos * claro + rm * claro);",
+      "    float tope = max(l0, uTopeMin) * uTechoL * mix(uTechoW, 1.0, exp(-rS / uTechoR));",
+      "    luz *= lm > 1e-5 ? tope * (1.0 - exp(-lm / tope)) / lm : 1.0;",
+      // Salvaguarda por canal, también monótona: ningún canal se quema por los rayos (hombro de 0,75 a 1,05 sobre el
+      // total; lo que ya pasaba de ahí, el disco del sol, no se oscurece).
+      "    vec3 tot = col + luz;",
+      "    luz = max(vec3(hombro(tot.r, 0.75, 1.05), hombro(tot.g, 0.75, 1.05), hombro(tot.b, 0.75, 1.05)) - col, vec3(0.0));",
       "  }",
       "  col += luz;",
       "  col *= exp2(uEV);",
@@ -3261,11 +3307,11 @@
     }
 
     // ---- estado de la fila (por tics: la misma secuencia de step() da la misma imagen)
-    const NUM = ["ev", "bloom", "vin", "inf", "tapado", "sup", "ruU", "ruG", "ruA", "cu", "bu", "go", "de", "tl", "co", "gu", "sc"];
+    const NUM = ["ev", "bloom", "vin", "inf", "tapado", "sup", "ruU", "ruG", "ruA", "cu", "bu", "go", "de", "tl", "co", "gu", "sc", "tw", "tr", "ta"];
     const fila = { clave: null, desde: null, hasta: null, tic: 0 };
-    const actual = { ev: 0, bloom: 0, vin: 0, inf: 0, tapado: 0, sup: 0, ruU: 1.2, ruG: 1, ruA: 0, cu: 1, bu: 1, go: 0, de: 0.965, tl: 0, co: 0, gu: 0.54, sc: 0, rayosK: 0, aireK: 0, anamK: 0, rimK: 0, rayosCol: new THREE.Color(), aireCol: new THREE.Color(), anamCol: new THREE.Color(), rimCol: new THREE.Color() };
+    const actual = { ev: 0, bloom: 0, vin: 0, inf: 0, tapado: 0, sup: 0, ruU: 1.2, ruG: 1, ruA: 0, cu: 1, bu: 1, go: 0, de: 0.965, tl: 0, co: 0, gu: 0.54, sc: 0, tw: 1, tr: 0.2, ta: 0.04, rayosK: 0, aireK: 0, anamK: 0, rimK: 0, rayosCol: new THREE.Color(), aireCol: new THREE.Color(), anamCol: new THREE.Color(), rimCol: new THREE.Color() };
     const plano = function (f) {
-      return { ev: f.ev, bloom: f.bloom, vin: f.vin, inf: f.inf, tapado: f.tapado, sup: f.sup, ruU: f.ru[0], ruG: f.ru[1], ruA: f.ru[2], cu: f.cu === undefined ? 1 : f.cu, bu: f.bu === undefined ? 1 : f.bu, go: f.go || 0, de: f.de || 0.965, tl: f.tl || 0, co: f.co || 0, gu: f.gu || 0.54, sc: f.sc || 0, rayosK: f.rayos[1], aireK: f.aire[1], anamK: f.anam[1], rimK: f.rim ? f.rim[1] : 0,
+      return { ev: f.ev, bloom: f.bloom, vin: f.vin, inf: f.inf, tapado: f.tapado, sup: f.sup, ruU: f.ru[0], ruG: f.ru[1], ruA: f.ru[2], cu: f.cu === undefined ? 1 : f.cu, bu: f.bu === undefined ? 1 : f.bu, go: f.go || 0, de: f.de || 0.965, tl: f.tl || 0, co: f.co || 0, gu: f.gu || 0.54, sc: f.sc || 0, tw: f.tw === undefined ? 1 : f.tw, tr: f.tr || 0.2, ta: f.ta || 0.04, rayosK: f.rayos[1], aireK: f.aire[1], anamK: f.anam[1], rimK: f.rim ? f.rim[1] : 0,
         rayosCol: colorArte(f.rayos[0]), aireCol: colorArte(f.aire[0]), anamCol: colorArte(f.anam[0]), rimCol: colorArte(f.rim ? f.rim[0] : 0xffffff) };
     };
     function mezclar(tic) {
@@ -3358,7 +3404,8 @@
           if (kR > 0.001) {
             uMasc.tSrc.value = rtEscena.texture; uMasc.tProf.value = rtEscena.depthTexture; uMasc.uFuente.value.set(tmpV.x * 0.5 + 0.5, tmpV.y * 0.5 + 0.5);
             // Fuente «por delante» (grieta de la bóveda de S1, cumbrera de S2): cuenta lo brillante del disco desde 6 m.
-            uMasc.uProfFuente.value = o.nucleo ? Math.max(1, distF - 5) / 0.85 : o.fuenteP ? distF * 0.9 : fuente.dir ? 1e5 : fuente.adelante ? 7 : distF * Math.max(0.2, cara);   // núcleo (ronda 3, M4): su cara delantera, no su centro uMasc.uCerca.value = camara.near; uMasc.uLejos.value = camara.far;
+            uMasc.uProfFuente.value = o.nucleo ? Math.max(1, distF - 5) / 0.85 : o.fuenteP ? distF * 0.9 : fuente.dir ? 1e5 : fuente.adelante ? 7 : distF * Math.max(0.2, cara);   // núcleo (ronda 3, M4): su cara delantera, no su centro
+            uMasc.uCerca.value = camara.near; uMasc.uLejos.value = camara.far;
             uMasc.uDisco.value = fuente.disco || 0.14; uMasc.uTexel.value.set(1 / W, 1 / H); uMasc.uUmbral.value = actual.ruU;
             uMasc.uGobo.value = actual.go; uMasc.uGiro.value = o.reducir ? 0 : tic / 60 * 0.03; uMasc.uTecho.value = fuente.techo || 16;
             uMasc.uCielo.value = o.nucleo ? 0 : 1;   // ronda 3, A4
@@ -3369,8 +3416,15 @@
             uCompo.uFuenteUV.value.copy(uMasc.uFuente.value);
             uRadial.tSrc.value = rtR[0].texture; uRadial.uEscala.value = 1.0; pasar(matRadial, rtR[1]);
             uRadial.tSrc.value = rtR[1].texture; uRadial.uEscala.value = 0.25; pasar(matRadial, rtR[0]);
+            // Ronda 4 (b3): media de los rayos y su media exponencial por tics (τ 0,5 s = 30 tics). En prueba, instantánea
+            // (la imagen depende solo del estado), salvo con la bandera de medida __cenizaRayosSuaves.
+            const dt = mediaTic === null ? -1 : tic - mediaTic;
+            uMedia.uAlfa.value = !o.suaves || dt < 0 ? 1 : 1 - Math.exp(-dt / 30);
+            uMedia.tSrc.value = rtR[0].texture; uMedia.tPrev.value = rtM[mediaI].texture; mediaI = 1 - mediaI; pasar(matMedia, rtM[mediaI]);
+            mediaTic = tic;
           }
         } else kR = 0;
+        if (kR <= 0.001) mediaTic = null;   // sin rayos no hay historia: al volver, la media arranca de la actual
         if (!(fuente && kA > 0)) kA = 0;
         // Abertura de la fuente (ronda 2, A1): elipse en pantalla donde no se suman aire ni rayos.
         const abC = fuente && (kR > 0.001 || kA > 0) ? abertura(camara) : null;
@@ -3394,14 +3448,15 @@
         const neutro = !!o.neutro;
         uCompo.tEsc.value = rtEscena.texture; uCompo.tProf.value = rtEscena.depthTexture; uCompo.tBloom.value = bloom[0].texture;
         uCompo.tRayos.value = rtR[0].texture; uCompo.tAnam.value = rtA[1].texture;
-        uCompo.uBloomK.value = neutro ? 0 : actual.bloom * GANANCIA.bloom; uCompo.uRayosK.value = neutro ? 0 : kR * GANANCIA.rayos * actual.ruG; uCompo.uRayosCol.value.copy(actual.rayosCol);
+        uCompo.tMedia.value = mediaTic !== null ? rtM[mediaI].texture : gris; uCompo.uMediaOn.value = mediaTic !== null && o.suaves ? 1 : 0;
+        uCompo.uBloomK.value = neutro ? 0 : actual.bloom * GANANCIA.bloom; uCompo.uRayosK0.value = neutro ? 0 : kR * GANANCIA.rayos * actual.ruG; uCompo.uRayosCol.value.copy(actual.rayosCol);
         // b2 (ronda 2): el realce de la estría al disparar el ojo no va con reducción de movimiento.
         uCompo.uAnamK.value = neutro || !foco ? 0 : Math.max(actual.anamK, o.realce && !o.reducir ? 0.35 : 0) * GANANCIA.anam * (o.foco.k || 1); uCompo.uAnamCol.value.copy(actual.anamCol);
         uCompo.uAireK.value = neutro ? 0 : kA * GANANCIA.aire; uCompo.uAireCol.value.copy(actual.aireCol);
         uCompo.uEV.value = neutro ? 0 : actual.ev; uCompo.uVin.value = neutro ? 0 : actual.vin; uCompo.uInf.value = neutro ? 0 : actual.inf; uCompo.uSup.value = neutro ? 0 : actual.sup; uCompo.uRayosArriba.value = actual.ruA;
         uCompo.uMezcla.value = fila.desde ? suave(0, 1, (tic - fila.tic) / 120) : 1;
         // Ronda 3 (A1, A2): techo de lo que suben aire y rayos, y claros de las balas enemigas (las más cercanas delante).
-        uCompo.uSupC.value = actual.sc; uCompo.uTechoL.value = actual.tl; uCompo.uCorona.value = o.nucleo && kR > 0.001 ? actual.co : 0; let nc = 0;
+        uCompo.uSupC.value = actual.sc; uCompo.uTechoL.value = actual.tl; uCompo.uTechoW.value = actual.tw; uCompo.uTechoR.value = actual.tr; uCompo.uSuaveR.value = o.nucleo && kR > 0.001 ? 1 : 0; uCompo.uTopeMin.value = actual.ta; uCompo.uCorona.value = o.nucleo && kR > 0.001 ? actual.co : 0; let nc = 0;
         if (o.claros && (kR > 0.001 || kA > 0)) {
           for (let i = 0; i < o.claros.length && nc < N_CLAROS; i++) {
             const c = aPantalla(camara, o.claros[i], 0.45, tmpV3b);
@@ -3426,7 +3481,7 @@
         const capas = camara.layers.mask; camara.layers.enableAll();
         renderer.setRenderTarget(rtEscena); renderer.compile(escena, camara); renderer.setRenderTarget(null);
         camara.layers.mask = capas;
-        [matPre, matBaja, matSube, matMasc, matRadial, matAnPre, matAnH, matCompo, matFxaa].forEach(function (m) { quad.material = m; renderer.compile(escQuad, camQuad); });
+        [matPre, matBaja, matSube, matMasc, matRadial, matMedia, matAnPre, matAnH, matCompo, matFxaa].forEach(function (m) { quad.material = m; renderer.compile(escQuad, camQuad); });
       },
       liberar: function () {
         liberarRTs(); prepararSombra(false);
@@ -4169,7 +4224,9 @@
           for (let x = 0; x < W; x++) { let acc = 0; for (let k = -r; k <= r; k++) acc += t[Math.min(H - 1, Math.max(0, k)) * W + x]; for (let y = 0; y < H; y++) { b[y * W + x] = acc / (2 * r + 1); acc += t[Math.min(H - 1, y + r + 1) * W + x] - t[Math.max(0, y - r) * W + x]; } }
         }
         const datos = new Uint8Array(W * H * 4);
-        for (let i = 0; i < W * H; i++) { const v = Math.round(255 * sat01(0.5 + (a[i] - b[i]) * 2.2)); datos[i * 4] = datos[i * 4 + 1] = datos[i * 4 + 2] = v; datos[i * 4 + 3] = 255; }
+        // Ronda 4 (b7): hombro tanh en vez del recorte (misma pendiente 2,2 en el centro): sin el canto de «papel
+        // recortado» en las nubes finas ahora que el cielo no se quema.
+        for (let i = 0; i < W * H; i++) { const v = Math.round(255 * (0.5 + 0.5 * Math.tanh((a[i] - b[i]) * 4.4))); datos[i * 4] = datos[i * 4 + 1] = datos[i * 4 + 2] = v; datos[i * 4 + 3] = 255; }
         const tx = new THREE.DataTexture(datos, W, H); tx.wrapS = THREE.RepeatWrapping; tx.wrapT = THREE.ClampToEdgeWrapping;
         tx.minFilter = THREE.LinearMipmapLinearFilter; tx.magFilter = THREE.LinearFilter; tx.generateMipmaps = true; tx.flipY = false; tx.needsUpdate = true;
         compartidos.add(tx); cielo.nubes(tx); versionActivos++;
@@ -4183,10 +4240,39 @@
       [["ojo", "lejos"], ["bala", "lejos"], ["hazOro", "aditivo"], ["emisivo", "arq"], ["detalle", "arq"]].forEach(function (par) { if (matsArte[par[0]]) cambio.set(matsArte[par[0]], matsArte[par[1]]); });
       [["balaFoto", "bala"], ["misilFoto", "misil"]].forEach(function (par) { if (geo[par[0]]) cambio.set(geo[par[0]], geo[par[1]]); });
       if (aditivoSector) cambio.set(aditivoSector, matsArte.aditivo);
+      // Ronda 4 (A3): los cuerpos que llevan el material de FOTO (MeshStandard triplanar «cuerpoFoto»: enemigos vivos y
+      // el Coloso, que se crea una vez por pelea) pasan al Lambert de la ruta directa, como los que crea la baja: si no,
+      // el sombreador caro seguía corriendo y la «baja» automática costaba más que la base. Se conservan transparencia,
+      // opacidad, escritura de profundidad, visibilidad y el destello en curso.
+      const colosoMats = coloso && coloso.grupo.userData.v ? [coloso.matCuerpo, coloso.matBrazo, coloso.grupo.userData.v.matYelmo] : [];
+      const viejos = [];
+      if (escena) escena.traverse(function (o) {
+        const m = o.material;
+        if (!m || cambio.has(m) || !m.isMeshStandardMaterial || typeof m.customProgramCacheKey !== "function" || m.customProgramCacheKey() !== "cuerpoFoto") return;
+        const n = crearMatEnemigo(true, null);
+        if (colosoMats.indexOf(m) >= 0) n.color.setScalar(1);   // el Coloso en baja va a ×1 (crearColoso)
+        n.transparent = m.transparent; n.opacity = m.opacity; n.depthWrite = m.depthWrite; n.visible = m.visible; n.emissive.copy(m.emissive);
+        cambio.set(m, n); viejos.push(m);
+      });
+      enemigos.forEach(function (e) { e.mats = e.mats.map(function (m) { return cambio.get(m) || m; }); });
+      if (coloso) {
+        if (cambio.has(coloso.matCuerpo)) coloso.matCuerpo = cambio.get(coloso.matCuerpo);
+        if (cambio.has(coloso.matBrazo)) coloso.matBrazo = cambio.get(coloso.matBrazo);
+        coloso.mats = coloso.mats.map(function (m) { return cambio.get(m) || m; });
+        const vc = coloso.grupo.userData.v; if (vc && cambio.has(vc.matYelmo)) vc.matYelmo = cambio.get(vc.matYelmo);
+      }
       if (escena) escena.traverse(function (o) {
         if (o.material && cambio.has(o.material)) o.material = cambio.get(o.material);
         if (o.geometry && cambio.has(o.geometry)) o.geometry = cambio.get(o.geometry);
+        // Ronda 4 (b2): la luz de FOTO horneada en los colores (membrana y grieta de S1, sodio, ventana de S3, brasas)
+        // vuelve a la de la ruta directa: se divide por el factor que apuntó crearFusion.
+        const h = o.geometry && o.geometry.userData.hdr, col = h && o.geometry.attributes.color;
+        if (col) {
+          for (let i = 0; i < h.length; i += 2) { const k = h[i], f = h[i + 1]; col.setXYZ(k, col.getX(k) / f, col.getY(k) / f, col.getZ(k) / f); }
+          col.needsUpdate = true; delete o.geometry.userData.hdr;
+        }
       });
+      viejos.forEach(function (m) { m.dispose(); });
       ["balaFoto", "misilFoto"].forEach(function (k) { if (geo[k]) { compartidos.delete(geo[k]); geo[k].dispose(); delete geo[k]; } });
       if (aditivoSector) { aditivoSector.dispose(); aditivoSector = null; }
       if (cuerpoFoto) { cuerpoFoto.U.uRimK.value = 0; cuerpoFoto.U.uCuerpoK.value = 1; cuerpoFoto.U.uAlfa.value = 1; }
@@ -4275,6 +4361,7 @@
         tiempo: tiempo, pausado: pausado && !terminado, pared: ahora, reducir: reducirMovimiento, prueba: prueba, sombra: arena, nucleo: nucleo, realce: realce, foco: foco,
         claros: clarosBalas(), fuenteP: fuentePuerta(),
         neutro: prueba && typeof globalThis !== "undefined" && !!globalThis.__cenizaFotoNeutro,
+        suaves: !prueba || (typeof globalThis !== "undefined" && !!globalThis.__cenizaRayosSuaves),   // ronda 4, b3
       });
     }
 
@@ -4890,16 +4977,19 @@
       mat.color.setHex(color);
       let op0 = 0.8;
       // Ronda 2 (M1): con FOTO, el fuego (muerte de enemigo 1,4 m y área del plasma 2 m) va con su color saturado a
-      // opacidad 0,7 en lineal, sin HDR (nunca quema a blanco) y conservando el alfa de destino (no vela de gris ni
-      // quita el permiso de bloom). Las esferas de aviso grandes (telégrafo 3,5 m, victoria 9 m) siguen translúcidas a
-      // 0,4 y sin permiso de bloom; las pequeñas, a ×2.
+      // opacidad 0,7 en lineal, sin HDR (nunca quema a blanco); desde la ronda 4 (M2), con alfa 0 en el render target.
+      // Las esferas de aviso grandes (telégrafo 3,5 m, victoria 9 m) siguen translúcidas a 0,4 y sin permiso de bloom;
+      // las pequeñas, a ×2.
       const fuego = !!foto && radio > 1 && radio < 3;
       if (foto) { if (fuego) { mat.color.copy(colorArte(FUEGO_FOTO[color] || color)); op0 = color === 0x6ff2ff ? 0.8 : 0.7; } else if (radio > 1) op0 = 0.4; else { mat.color.multiplyScalar(2); op0 = 0.6; } }
       const sinBloom = !!foto && radio >= 3;
       mat.blending = sinBloom || fuego ? THREE.CustomBlending : THREE.NormalBlending;
       if (sinBloom || fuego) {
         mat.blendSrc = THREE.SrcAlphaFactor; mat.blendDst = THREE.OneMinusSrcAlphaFactor;
-        mat.blendSrcAlpha = THREE.ZeroFactor; mat.blendDstAlpha = sinBloom ? THREE.OneMinusSrcAlphaFactor : THREE.OneFactor;
+        // Ronda 4 (M2): el fuego deja alfa 0 en su huella, como los cuerpos: no entra en la máscara de rayos (no escupe
+        // cuñas desde la membrana de S1), no deja pasar la luz de la fuente que tiene detrás (b4) ni lleva aire ni rayos
+        // encima. Va sin HDR: no pierde bloom. Las esferas de aviso grandes restan solo su opacidad (como antes).
+        mat.blendSrcAlpha = THREE.ZeroFactor; mat.blendDstAlpha = fuego ? THREE.ZeroFactor : THREE.OneMinusSrcAlphaFactor;
       }
       mat.opacity = op0;
       const malla = new THREE.Mesh(geo.esfera, mat);

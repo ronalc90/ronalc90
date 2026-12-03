@@ -3292,6 +3292,8 @@
         volver.addEventListener("click", () => motor.ponerPausa(true));
         rotulo3d.appendChild(volver);
         host3d.appendChild(rotulo3d);
+        // Ronda 4 (b del jugador): mientras se descarga, el foco va al «Volver» del rótulo y no se queda en <body>.
+        volver.focus({ preventScroll: true });
       } else rotulo3d.firstChild.textContent = texto;
     };
     ui.refrescarPanel = () => {

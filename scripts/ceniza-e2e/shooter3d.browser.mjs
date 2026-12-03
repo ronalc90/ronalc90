@@ -817,6 +817,58 @@ async function comprobarImagenTrasContexto(navegador, rutaPagina, errores) {
   }
 }
 
+// 18) Ronda 4 (A3): la bajada en caliente (fuera de prueba, alta, visor grande) deja la escena en la ruta directa:
+// ningún cuerpo visible sigue con el material de FOTO («cuerpoFoto», MeshStandard triplanar), ni los enemigos vivos ni
+// el Coloso (se crea una vez por pelea). Se cuentan las mallas visibles de la escena principal antes y después.
+async function comprobarBajadaCuerpos(navegador, rutaPagina, errores) {
+  for (const sector of ["S3", "COLOSO"]) {
+    // Visor pequeño: la alta va fluida (no baja sola antes de tiempo) y la oleada de S3 sale andando unos segundos. Luego
+    // se agranda el visor (1280×720 en SwiftShader pasa de 28 ms por fotograma) y la calidad automática baja en caliente.
+    // Sin freno de CPU por CDP: con él, Chromium acumula memoria sin límite también con la base (9eb8fd1).
+    const ctx = await navegador.newContext({ viewport: { width: 480, height: 270 } });
+    const pagina = await ctx.newPage();
+    try {
+      pagina.on("pageerror", (e) => errores.push("error de página: " + e.message));
+      pagina.on("request", (r) => peticiones.push(r.url()));
+      await pagina.route(/^https?:\/\//, (r) => { externas.push(r.request().url()); r.abort(); });
+      await pagina.goto(pathToFileURL(rutaPagina).href + "?sector=" + sector + "&semilla=7&calidad=alta");
+      await pagina.waitForFunction(() => globalThis.__juego && globalThis.THREE, null, { timeout: 60000 });
+      // Solo lectura: se apunta la escena más grande que se pinta (la del juego; las del post son un triángulo) desde el
+      // onBeforeRender de los objetos (three r160 define render() y setRenderTarget() en la instancia, no en el prototipo).
+      // FOTO pinta la escena del juego en un render target; la ruta directa, en el lienzo: la bajada se ve cuando deja de
+      // haber pintados de la escena con un render target enlazado.
+      await pagina.evaluate(() => {
+        const tam = (e) => { let n = 0; e.traverse(() => n++); return n; };
+        window.__rt = null; window.__esc = null; window.__tam = 0;
+        THREE.Object3D.prototype.onBeforeRender = function (r, e) {
+          if (!e || !e.isScene) return;
+          if (e !== window.__esc) { const n = tam(e); if (n > window.__tam) { window.__esc = e; window.__tam = n; } }
+          if (e === window.__esc && r.getRenderTarget()) window.__rt = performance.now();
+        };
+        window.__cuenta = () => { let foto = 0, cuerpos = 0; if (!window.__esc) return null;
+          window.__esc.traverseVisible((o) => { if (!o.isMesh) return; const m = o.material;
+            if (m && (m.isMeshStandardMaterial || m.isMeshLambertMaterial)) cuerpos++;
+            if (m && typeof m.customProgramCacheKey === "function" && m.customProgramCacheKey() === "cuerpoFoto") foto++; });
+          return { foto, cuerpos }; };
+      });
+      await pagina.locator(".ceniza3d-boton").first().click();
+      // En S3 se anda hasta que sale la oleada (enemigos vivos con el cuerpo de FOTO); en la arena basta el Coloso.
+      await pagina.keyboard.down("KeyW");
+      await pagina.waitForFunction((s) => s === "COLOSO" || globalThis.__juego.estado().enemigosVivos > 0, sector, { timeout: 90000, polling: 100 }).catch(() => null);
+      await pagina.keyboard.up("KeyW");
+      await pagina.waitForFunction(() => window.__rt !== null && performance.now() - window.__rt < 500 && window.__cuenta() && window.__cuenta().foto > 0, null, { timeout: 30000 }).catch(() => null);
+      const antes = await pagina.evaluate(() => window.__cuenta());
+      await pagina.setViewportSize({ width: 1280, height: 720 });
+      const bajo = await pagina.waitForFunction(() => window.__rt !== null && performance.now() - window.__rt > 3000, null, { timeout: 120000, polling: 250 }).then(() => true).catch(() => false);
+      await pagina.waitForTimeout(1500);
+      const despues = await pagina.evaluate(() => window.__cuenta()), vivos = await pagina.evaluate(() => globalThis.__juego.estado().enemigosVivos);
+      registrar(bajo && antes && antes.foto > 0 && despues && despues.foto === 0 && despues.cuerpos > 0,
+        "18) " + sector + ", alta fuera de prueba con el visor de 480×270 a 1280×720: la bajada en caliente " + (bajo ? "llega" : "NO llega") + " y deja 0 cuerpos visibles con el material de FOTO (antes " +
+        (antes ? antes.foto : "?") + " de " + (antes ? antes.cuerpos : "?") + " cuerpos; después " + (despues ? despues.foto : "?") + " de " + (despues ? despues.cuerpos : "?") + "; enemigos vivos " + vivos + ")");
+    } finally { await pagina.close(); await ctx.close(); }
+  }
+}
+
 async function comprobarDeterminismo(navegador, rutaPagina, errores) {
   const correr = async () => {
     const p = await abrirJuego(navegador, rutaPagina, "prueba=1&sector=S1&semilla=7", errores);
@@ -870,6 +922,7 @@ async function main() {
       ["7) determinismo", () => comprobarDeterminismo(navegador, ruta, errores)],
       ["17) pérdida de contexto", () => comprobarPerdidaContexto(navegador, ruta, errores)],
       ["17b) imagen tras recuperar el contexto", () => comprobarImagenTrasContexto(navegador, ruta, errores)],
+      ["18) bajada en caliente y cuerpos", () => comprobarBajadaCuerpos(navegador, ruta, errores)],
     ]) {
       try {
         await fn();
