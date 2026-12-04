@@ -3675,8 +3675,9 @@
     "vec3 posEn(float a, vec3 p0, vec3 v, vec3 r3, float modo) {",
     "  float vida = aV.w, fr = clamp(a / vida, 0.0, 1.0);",
     "  if (modo > 3.5 && modo < 4.5) {",   // remolino: hélice que sube
-    "    float w = uReducir > 0.5 ? min(aX.z, 0.1) : aX.z;",
-    "    float th = 6.2832 * r3.x + w * uT + 1.5 * fr, rad = aX.x * (0.18 + 0.82 * fr) * (0.7 + 0.6 * r3.y);",
+    // Ronda 3 (b2): con reducción de movimiento, |giro| ≤ 0,1 rad/s en los dos sentidos y sin el 1,5·fr de la vida.
+    "    float w = uReducir > 0.5 ? clamp(aX.z, -0.1, 0.1) : aX.z;",
+    "    float th = 6.2832 * r3.x + w * uT + (uReducir > 0.5 ? 0.0 : 1.5 * fr), rad = aX.x * (0.18 + 0.82 * fr) * (0.7 + 0.6 * r3.y);",
     "    return aP.xyz + vec3(cos(th) * rad, fr * aX.y, sin(th) * rad);",
     "  }",
     "  if (modo > 4.5 && modo < 5.5) {",   // vórtice de F3: espiral hacia el núcleo que muere a r ≥ 1,5 m
@@ -3685,8 +3686,11 @@
     // Ronda 2 (M4): el radio cae deprisa al principio y se demora cerca del núcleo (más densidad junto a él) y el giro
     // se acelera hacia el centro (θ ∝ ∫ 1/r): con la estela de chispa, cada brasa dibuja un arco de la espiral. Sección
     // circular: nunca a menos de 1,5 m del eje (antes 1,275 m por el 0,85 de e2).
-    "    float w = uReducir > 0.5 ? 0.1 : aX.z;",
-    "    float u = sqrt(fr), rad = mix(aX.x, 1.5, u), th = 6.2832 * r3.x + w * a * (1.0 + 1.6 * u * u + 2.2 * u * u * u * u);",
+    // Ronda 3 (M1 de legibilidad): con reducción de movimiento, giro constante de 0,1 rad/s (sin la aceleración hacia el
+    // centro, que lo llevaba a 1,08 rad/s) y colapso radial lineal y lento (el alfa va a la mitad, abajo). §2.6.
+    "    float u = sqrt(fr), rad, th;",
+    "    if (uReducir > 0.5) { rad = mix(aX.x, 1.5, fr); th = 6.2832 * r3.x + 0.1 * a; }",
+    "    else { rad = mix(aX.x, 1.5, u); th = 6.2832 * r3.x + aX.z * a * (1.0 + 1.6 * u * u + 2.2 * u * u * u * u); }",
     "    vec3 n = normalize(cameraPosition - uNucleo + vec3(1e-4, 0.0, 0.0)), e1 = normalize(cross(n, vec3(0.0, 1.0, 0.0)) + vec3(0.0, 0.0, 1e-4)), e2 = cross(e1, n);",
     "    return uNucleo + n * (0.6 + 2.4 * fr + (r3.y * 2.0 - 1.0) * aX.y * 0.25) + e1 * cos(th) * rad + e2 * sin(th) * rad;",
     "  }",
@@ -3740,7 +3744,9 @@
     "  }",
     "  if (tipo > 1.5 && tipo < 2.5) col *= (uReducir > 0.5 ? 0.8 : 0.62 + 0.38 * sin(6.2832 * (2.0 + 4.0 * h11(sem * 9.1)) * uT + sem * 40.0)) * (0.35 + 1.1 * h11(sem * 3.37));",   // brasa: 2–6 Hz; ronda 2 (b1): brillo desigual
     "  if (bit(fl, 64.0) > 0.5) { float t = clamp(a / vida, 0.0, 1.0);",   // rampa de chispa: blanco → #ffe6a8 → #ff9a3c → #7a2a10
-    "    vec3 r = t < 0.22 ? mix(vec3(3.0), vec3(1.6, 1.25, 0.62), t / 0.22) : t < 0.55 ? mix(vec3(1.6, 1.25, 0.62), vec3(1.0, 0.33, 0.045), (t - 0.22) / 0.33) : mix(vec3(1.0, 0.33, 0.045), vec3(0.19, 0.023, 0.005), (t - 0.55) / 0.45);",
+    // Ronda 3 (M5): el blanco HDR 3 dura el primer 30 % de la vida y el #ffe6a8 sigue en HDR (× 1,4) hasta el 60 %;
+    // a lo largo de la cinta, la cola se enfría (fragmento, vTipo = 1,25).
+    "    vec3 r = t < 0.3 ? mix(vec3(3.0), vec3(2.25, 1.75, 0.87), t / 0.3) : t < 0.6 ? mix(vec3(2.25, 1.75, 0.87), vec3(1.0, 0.33, 0.045), (t - 0.3) / 0.3) : mix(vec3(1.0, 0.33, 0.045), vec3(0.19, 0.023, 0.005), (t - 0.6) / 0.4);",
     "    col *= r; }",
     "  if (modo > 5.5 && modo < 6.5) {",   // estático: pulso, ráfaga y parpadeo de arco
     "    if (aF.z > 0.0) col *= uReducir > 0.5 && aF.z > 2.0 ? 0.62 : 0.62 + 0.38 * sin(uT * 6.2832 * aF.z + p.x * 1.7 + p.z * 0.9);",
@@ -3768,7 +3774,10 @@
     "  if (bit(fl, 1024.0) > 0.5) { float f = mod(p.z + (uReducir > 0.5 ? 0.0 : uT * 6.0), 42.0) - 21.0; al *= 0.06 + 0.94 * exp(-f * f / 30.0); }",
     // Ronda 2 (M4): tenues al nacer (lejos, sobre la silueta) y apagándose junto al núcleo (el punto débil queda limpio).
   "  if (modo > 4.5 && modo < 5.5) { vec3 nv = normalize(cameraPosition - uNucleo + vec3(1e-4, 0.0, 0.0)), dn = p - uNucleo; float rv = length(dn - nv * dot(dn, nv));",
-  "    al *= uVortice * mix(0.3, 1.0, smoothstep(0.0, 0.45, a / vida)) * smoothstep(1.7, 3.2, rv); }",
+  "    al *= uVortice * mix(0.3, 1.0, smoothstep(0.0, 0.45, a / vida)) * smoothstep(1.7, 3.2, rv) * (uReducir > 0.5 ? 0.5 : 1.0);",
+    // Ronda 3 (b8): brillo propio por estela (0,45–1,45) y un tono algo distinto (de brasa a naranja claro): no son
+    // todas el mismo trazo naranja.
+  "    col *= (0.45 + h11(sem * 5.31)) * mix(vec3(0.85, 0.7, 0.6), vec3(1.0, 1.2, 1.35), h11(sem * 2.17)); }",
     "  float tam = mix(aS.x, aS.y, clamp(a / vida, 0.0, 1.0));",
     "  vec4 mv = modelViewMatrix * vec4(p, 1.0); float dist = max(0.05, -mv.z);",
     // Nada oscuro (ni claro) delante o detrás del Coloso en pantalla (D7): se apartan de su caja vista desde la cámara.
@@ -3779,6 +3788,8 @@
     "  }",
     // Ronda 1 (ALTO 5): tamaño mínimo en pantalla de ≈ 3 px (ceniza, brasas, vórtice), para que se lean a 10–25 m.
     // Ronda 2 (b1): solo más allá de ~12 m; de cerca, el tamaño real (con profundidad, no pimienta uniforme).
+    // Ronda 3 (b8): el vórtice no sale de la caja del Coloso vista desde la cámara + 10 % (nada de rayas en el cielo).
+  "  if (modo > 4.5 && modo < 5.5 && uColosoV.w > 0.0 && uColosoV.z < 0.0) { vec2 d = (mv.xy / dist - uColosoV.xy / -uColosoV.z) * vec2(1.0, 0.75); float r = uColosoV.w / -uColosoV.z; al *= 1.0 - smoothstep(r, 1.1 * r, length(d)); }",
   "  if (bit(fl, 2048.0) > 0.5) tam = max(tam, 6.0 * dist * uInvRes.y / projectionMatrix[1][1] * smoothstep(9.0, 14.0, dist));",
     "  tam = min(tam, 0.36 * dist / projectionMatrix[1][1]);",   // ≤ 18 % del alto de la pantalla (wow §2.7)
     "  al *= smoothstep(0.8, 2.5, dist);",   // cerca de la cámara se desvanece
@@ -3797,7 +3808,9 @@
     "      al *= smoothstep(r0, 1.6 * r0, length(pp - b.xy) - rs); } }",
     "  vec2 q = position.xy; vec3 vp; float wy = p.y;",
     "  if (tipo > 0.5 && tipo < 1.5 || tipo > 8.5) {",   // chispa o serpentina: cinta entre p(a) y p(a − τ)
-    "    vec3 pb = modo > 5.5 && modo < 6.5 ? p0 + aW.xyz : posEn(max(a - aX.w, 0.0), p0, v, r3, modo);",   // estático: trazo p0 → p0 + aW
+    // Ronda 3 (M5): con rampa, τ de 0,45 a 1,55 × aX.w por chispa y ráfaga: cintas de largo desigual.
+    "    float tau = aX.w * (bit(fl, 64.0) > 0.5 ? 0.45 + 1.1 * h11(sem * 4.7 + k * 0.37) : 1.0);",
+    "    vec3 pb = modo > 5.5 && modo < 6.5 ? p0 + aW.xyz : posEn(max(a - tau, 0.0), p0, v, r3, modo);",   // estático: trazo p0 → p0 + aW
     "    if (bit(fl, 32.0) > 0.5) pb += p - posEn(a, p0, v, r3, modo);",
     "    vec3 va = mv.xyz, vb = (modelViewMatrix * vec4(pb, 1.0)).xyz, eje = va - vb;",
     "    if (length(eje) < 1e-4) eje = vec3(0.0, 1e-3, 0.0);",
@@ -3819,7 +3832,7 @@
     "    float sp = pow(max(dot(n, normalize(V + uLuzDir * -1.0)), 0.0), 30.0); col = min(col + vec3(0.9) * sp, vec3(0.9));",
     "  }",
     "  vNiebla = bit(fl, 2.0) > 0.5 ? 0.0 : clamp((dist - uNiebla.x) / (uNiebla.y - uNiebla.x), 0.0, 1.0);",
-    "  vCol = vec4(col, al); vTipo = tipo; vProf = dist;",
+    "  vCol = vec4(col, al); vTipo = tipo + (tipo > 0.5 && tipo < 1.5 && bit(fl, 64.0) > 0.5 ? 0.25 : 0.0); vProf = dist;",
     "  gl_Position = vivo * al > 0.002 ? projectionMatrix * vec4(vp, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);",
     "}",
   ].join("\n");
@@ -3831,7 +3844,12 @@
     "varying vec4 vCol; varying vec2 vUv; varying float vTipo; varying float vProf; varying float vSem; varying float vNiebla; varying float vGiro; varying float vY;",
     "void main() {",
     "  float d = length(vUv), m = 1.0; vec3 col = vCol.rgb; int t = int(vTipo + 0.5);",
-    "  if (t == 1 || t == 9) { m = exp(-vUv.x * vUv.x * 4.0) * smoothstep(0.0, 0.3, vUv.y) * mix(0.4, 1.0, vUv.y); if (t == 1) col *= 1.0 + exp(-vUv.x * vUv.x * 20.0); }",
+    "  if (t == 1 || t == 9) { m = exp(-vUv.x * vUv.x * 4.0) * smoothstep(0.0, 0.3, vUv.y) * mix(0.4, 1.0, vUv.y); if (t == 1) col *= 1.0 + exp(-vUv.x * vUv.x * 20.0);",
+    // Ronda 3 (M5): chispa con rampa (vTipo 1,25): la cola (vUv.y → 0) se enfría hacia el naranja rojo y la cabeza
+    // (vUv.y → 1) es blanca, con la energía del rojo × 2 (HDR), mientras la chispa no se ha enfriado al naranja rojo
+    // (verde/rojo de la rampa ≥ 0,15–0,4, ≈ 65 % de la vida): la gota cae con la cabeza encendida y la cinta se apaga.
+    "    if (t == 1 && vTipo > 1.1) { float cab = smoothstep(0.2, 0.85, vUv.y), cal = smoothstep(0.15, 0.4, vCol.g / max(vCol.r, 1e-3));",
+    "      col *= mix(vec3(0.8, 0.4, 0.14), vec3(1.0), cab); col = mix(col, vec3(1.0, 0.95, 0.86) * 2.0 * col.r, cal * cab); } }",
     "  else {",
     "    if (d > 1.0) discard;",
     "    if (t == 0) { m = 1.0 - smoothstep(0.0, 1.0, d); m *= m; }",
@@ -3922,17 +3940,30 @@
   // (ruido 3D con uT), niebla propia (como los haces de S3) y claros de las balas. Suma × alfa de destino: nada sobre
   // los cuerpos (D1).
   const VS_VOL = [
-    "varying vec3 vW; varying float vProf; varying vec2 vVista;",
-    "void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vec4 mv = viewMatrix * w; vProf = -mv.z; vVista = mv.xy / max(1e-3, -mv.z); gl_Position = projectionMatrix * mv; }",
+    "varying vec3 vW; varying float vProf;",
+    "void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vec4 mv = viewMatrix * w; vProf = -mv.z; gl_Position = projectionMatrix * mv; }",
   ].join("\n");
+  // Ronda 3 (ALTO 1): la ventana no se ilumina a sí misma. Los rayos de vista que, en el plano de la pared del fondo, caen
+  // dentro de la almendra de la ventana agrandada ×1,1 no acumulan nada (y desde ×1,45, todo): es la elipse PROYECTADA de
+  // la ventana con borde suave, calculada en el mundo (exacta, sin interpolar). El cielo de la ventana (1,2) no sube del
+  // umbral del bloom de S3 (1,35): ni velo ni bloom sobre el ojo. Pasos por uniforme (10; 5 en el escalón 1), un solo
+  // ruido de polvo por píxel y corte cuando la luz ya satura (rendimiento M1). Posición en pantalla del fragmento sacada
+  // de vW (código M2): vVista interpolado por vértice caía > 100 px fuera de su sitio en las caras laterales de la caja.
   const FS_VOL = [
     GLSL_FX_COMUN,
     "uniform float uT; uniform float uReducir; uniform vec2 uNiebla; uniform sampler2D tProf; uniform float uSuave; uniform vec2 uInvRes;",
     "uniform float uCerca; uniform float uLejos; uniform float uK; uniform vec3 uBalas[8]; uniform int uNBalas; uniform float uPx; uniform vec4 uEnem[8]; uniform int uNEnem;",
     "uniform vec3 uVolA; uniform vec3 uVolU; uniform vec3 uVolE1; uniform vec3 uVolE2; uniform vec4 uVolR; uniform vec3 uVolL; uniform vec3 uVolCol;",
-    "varying vec3 vW; varying float vProf; varying vec2 vVista;",
+    "uniform vec4 uVolV; uniform vec4 uVolP; uniform vec4 uVolF; uniform float uVolPasos;",
+    "uniform vec3 uNucA; uniform vec3 uNucU; uniform vec3 uNucE1; uniform vec3 uNucE2; uniform vec4 uNucR; uniform vec4 uNucL; uniform vec4 uNucF;",
+    "uniform vec4 uVolPz; uniform vec4 uVolPk;",   // z de hasta 4 puertas del pasillo y cuánto deja pasar cada una (1 abierta)
+    "varying vec3 vW; varying float vProf;",
     "void main() {",
     "  vec3 ro = cameraPosition, rd = vW - ro; float sB = length(rd); rd /= max(sB, 1e-4); float s1 = sB;",
+    // Máscara de la ventana: el rayo corta el plano de la pared (z = uVolV.z) dentro de la almendra (semiejes uVolV.w × uVolP.x).
+    "  float masc = 1.0;",
+    "  if (rd.z < -1e-4) { float tv = (uVolV.z - ro.z) / rd.z; if (tv > 0.0) { vec2 h = (ro.xy + rd.xy * tv - uVolV.xy) / vec2(uVolV.w, uVolP.x); masc = smoothstep(uVolP.y, uVolP.z, length(h)); } }",
+    "  if (masc < 1e-3) discard;",
     "  if (uSuave > 0.5) { float zs = profLineal(texture2D(tProf, gl_FragCoord.xy * uInvRes).r, uCerca, uLejos); s1 = min(s1, zs * sB / max(vProf, 1e-3)); }",
     "  vec3 w = ro - uVolA; float du = dot(rd, uVolU), wu = dot(w, uVolU); vec3 dp = rd - du * uVolU, wp = w - wu * uVolU;",
     "  float A = dot(dp, dp), B = 2.0 * dot(wp, dp), C = dot(wp, wp) - uVolL.y * uVolL.y, sa = 0.0, sb = s1;",
@@ -3941,23 +3972,36 @@
     "  if (abs(du) > 1e-5) { float t0 = -wu / du, t1 = (uVolL.x - wu) / du; sa = max(sa, min(t0, t1)); sb = min(sb, max(t0, t1)); }",
     "  else if (wu < 0.0 || wu > uVolL.x) discard;",
     "  sa = max(sa, 0.0); sb = min(sb, s1); if (sb <= sa) discard;",
-    "  float tt = uReducir > 0.5 ? 0.0 : uT, ds = (sb - sa) / 10.0, j = hv3(vec3(gl_FragCoord.xy, 3.7)), acc = 0.0;",
+    "  float tt = uReducir > 0.5 ? 0.0 : uT, ds = (sb - sa) / uVolPasos, j = hv3(vec3(gl_FragCoord.xy, 3.7)), acc = 0.0;",
+    // Polvo: un ruido 3D por píxel (en el punto medio del tramo), no uno por paso.
+    "  vec3 pm = ro + rd * (0.5 * (sa + sb)); float polvo = 0.55 + 0.9 * ruido3(pm * vec3(0.5, 0.9, 0.22) + vec3(0.07, -0.05, 0.11) * tt);",
     "  for (int i = 0; i < 10; i++) {",
+    "    if (float(i) >= uVolPasos) break;",
     "    float s = sa + (float(i) + j) * ds; vec3 p = ro + rd * s, q = p - uVolA; float f = clamp(dot(q, uVolU) / uVolL.x, 0.0, 1.0);",
     "    vec2 r = mix(uVolR.xy, uVolR.zw, f); float x = dot(q, uVolE1) / r.x, y = dot(q, uVolE2) / r.y;",
-    // Arranca a ~5 m de la ventana (no la lava: el ojo sigue siendo lo más claro) y se apaga antes de la cámara.
-    "    float lo = smoothstep(0.1, 0.42, f) * mix(1.0, 0.45, f) * (1.0 - smoothstep(0.72, 1.0, f));",
-    // Estrías a lo largo del haz (la sombra de las costillas del ojo: ruido en la sección, casi fijo a lo largo) y polvo.
-    "    float n = 0.25 + 1.5 * ruido3(vec3(x * 2.4, y * 2.4, f * 0.8 + 0.015 * tt)) * (0.55 + 0.9 * ruido3(p * vec3(0.5, 0.9, 0.22) + vec3(0.07, -0.05, 0.11) * tt));",
+    // Columna que nace en la ventana y se apaga al llegar al suelo; estrías a lo largo (la sombra de las costillas del ojo).
+    "    float lo = smoothstep(uVolF.x, uVolF.y, f) * (1.0 - smoothstep(uVolF.z, uVolF.w, f)) * mix(1.0, 0.55, f);",
+    "    float n = 0.25 + 1.5 * ruido3(vec3(x * 2.4, y * 2.4, f * 0.8 + 0.015 * tt));",
     "    float fn = clamp((s - uNiebla.x) / (uNiebla.y - uNiebla.x), 0.0, 1.0); fn = 1.0 - exp(-0.6 * fn * fn);",
-    "    float rr = x * x + y * y; acc += exp(-1.2 * rr * rr) * lo * n * (1.0 - fn) * smoothstep(6.0, 22.0, s);",
+    "    float rr = x * x + y * y, d = exp(-1.2 * rr * rr) * lo * n;",
+    // Núcleo: la columna que entra por el ojo y cae al suelo, de borde definido (perfil plano con caída rápida), con más
+    // densidad que el aura: es lo que se ve de lado. El aura (el cilindro largo) es el brillo del polvo delante del ojo.
+    "    vec3 q2 = p - uNucA; float f2 = dot(q2, uNucU) / uNucL.x;",
+    "    if (uNucL.y > 0.0 && f2 > 0.0 && f2 < 1.0) { vec2 r2 = mix(uNucR.xy, uNucR.zw, f2); float x2 = dot(q2, uNucE1) / r2.x, y2 = dot(q2, uNucE2) / r2.y, rr2 = x2 * x2 + y2 * y2;",
+    "      d += uNucL.y * exp(-1.5 * rr2 * rr2 * rr2) * smoothstep(uNucF.x, uNucF.y, f2) * (1.0 - smoothstep(uNucF.z, uNucF.w, f2)) * (0.35 + 1.3 * ruido3(vec3(x2 * 3.0, y2 * 3.0, f2 * 1.5 + 0.015 * tt))); }",
+    // Una puerta cerrada corta la luz: lo que queda de su lado de la cámara (z mayor) recibe solo su fuga.
+    "    float pk = (p.z > uVolPz.x ? uVolPk.x : 1.0) * (p.z > uVolPz.y ? uVolPk.y : 1.0) * (p.z > uVolPz.z ? uVolPk.z : 1.0) * (p.z > uVolPz.w ? uVolPk.w : 1.0);",
+    "    acc += d * pk * (1.0 - fn) * smoothstep(uVolP.w, uVolP.w + 8.0, s);",
+    "    if (acc * ds > 40.0) break;",   // ya satura: el resto no se ve
     "  }",
-    // Saturación suave: dentro del haz (camino largo) no lava la pantalla; desde la entrada del pasillo, casi lineal.
-    "  acc = 8.0 * (1.0 - exp(-acc * ds / 8.0)) * (0.9 + 0.1 * sin(6.2832 * 0.07 * uT));",   // la ventana respira
+    // Saturación suave: dentro del haz (camino largo) no lava la pantalla.
+    "  acc = 8.0 * (1.0 - exp(-acc * ds * polvo / 8.0)) * (0.9 + 0.1 * sin(6.2832 * 0.07 * uT)) * masc;",   // la ventana respira
+    // Posición en pantalla del fragmento (x/−z, y/−z), exacta: vW está sobre el rayo del píxel.
+    "  vec4 vv = viewMatrix * vec4(vW, 1.0); vec2 vista = vv.xy / max(1e-3, -vv.z);",
     // Nada de luz alrededor de los enemigos vivos en pantalla (silueta D1, como el humo bajo), contando su radio.
     "  for (int i = 0; i < 8; i++) { if (i >= uNEnem) break; vec4 e = viewMatrix * vec4(uEnem[i].xyz, 1.0); if (e.z > -0.5) continue;",
-    "    float re = uEnem[i].w / -e.z; acc *= mix(0.25, 1.0, smoothstep(0.8 * re, 2.0 * re, length(vVista - e.xy / -e.z))); }",
-    "  for (int i = 0; i < 8; i++) { if (i >= uNBalas) break; vec3 b = uBalas[i]; float r0 = max(b.z, 28.0 * uPx); acc *= smoothstep(r0, 2.2 * r0, length(vVista - b.xy)); }",
+    "    float re = uEnem[i].w / -e.z; acc *= mix(0.25, 1.0, smoothstep(0.8 * re, 2.0 * re, length(vista - e.xy / -e.z))); }",
+    "  for (int i = 0; i < 8; i++) { if (i >= uNBalas) break; vec3 b = uBalas[i]; float r0 = max(b.z, 28.0 * uPx); acc *= smoothstep(r0, 2.2 * r0, length(vista - b.xy)); }",
     "  if (acc < 1e-4) discard;",
     "  gl_FragColor = vec4(uVolCol * uK * uVolL.z * acc, 0.0);",
     "  #include <colorspace_fragment>",
@@ -3969,7 +4013,7 @@
   const VS_LAMINA = [
     "uniform float uT; uniform float uReducir; uniform vec4 uAgita[4];",
     "attribute vec4 aL; attribute vec4 aL2; attribute vec2 aBase; attribute vec3 color;",
-    "varying vec2 vUv; varying vec3 vW; varying vec4 vL; varying vec4 vL2; varying vec3 vC; varying float vProf; varying vec2 vVista;",
+    "varying vec2 vUv; varying vec3 vW; varying vec4 vL; varying vec4 vL2; varying vec3 vC; varying float vProf;",
     "void main() {",
     "  vec3 p = position;",
     "  if (aL.z > 1.5 && aL.z < 2.5) {",   // charco de una lámpara que se mece
@@ -3978,26 +4022,28 @@
     "    p.x += m * aL2.y; p.z += 0.6 * m * aL2.y * cos(aL2.x);",
     "  }",
     "  vUv = uv * 2.0 - 1.0; vW = p; vL = aL; vL2 = aL2; vC = color;",
-    "  vec4 mv = modelViewMatrix * vec4(p, 1.0); vProf = -mv.z; vVista = mv.xy / max(1e-3, -mv.z); gl_Position = projectionMatrix * mv;",
+    "  vec4 mv = modelViewMatrix * vec4(p, 1.0); vProf = -mv.z; gl_Position = projectionMatrix * mv;",
     "}",
   ].join("\n");
   const FS_LAMINA = [
     GLSL_FX_COMUN,
     "uniform float uT; uniform float uReducir; uniform vec2 uNiebla; uniform vec3 uNieblaCol; uniform float uPremult; uniform vec3 uJugador; uniform vec4 uColoso; uniform float uK;",
-    "uniform vec3 uBalas[8]; uniform int uNBalas; uniform float uPx;",
-    "varying vec2 vUv; varying vec3 vW; varying vec4 vL; varying vec4 vL2; varying vec3 vC; varying float vProf; varying vec2 vVista;",
+    "uniform vec3 uBalas[8]; uniform int uNBalas; uniform float uPx; uniform vec2 uClaros[8]; uniform int uNClaros;",
+    "varying vec2 vUv; varying vec3 vW; varying vec4 vL; varying vec4 vL2; varying vec3 vC; varying float vProf;",
     "float ruido2(vec2 x) { return ruido3(vec3(x, 0.5)); }",
     "void main() {",
     "  int tipo = int(vL.x + 0.5); float a = 0.0, r = length(vUv), t = uT;",
     "  if (tipo == 0) a = exp(-2.6 * r * r) * (1.0 - smoothstep(0.75, 1.0, r));",   // gaussiano sin borde (D7)
-    "  else if (tipo == 1) {",   // gobo del lucernario: charco cálido con la sombra de las correas (0,4 m cada 4,4 m) y nubes
-    // Ronda 1 (M6): se lee como luz con sombras, no como cinta pintada: franjas OSCURAS de borde suave sobre un charco de
-    // borde gaussiano, sin final recto (el extremo se deshace con ruido).
-    "    float s = abs(fract((vW.z + vL2.z) / 2.75) - 0.5) * 2.75, nb = ruido2(vW.xz * 0.45);",   // ronda 2: correas cada 2,75 m
-    "    float borde = exp(-vUv.x * vUv.x * 2.2) * (1.0 - smoothstep(0.55 + 0.3 * nb, 1.0, abs(vUv.y)));",
-    // Ronda 2 (M1): sombras de las correas más anchas y casi negras (≈ 0,75 m de cada 2,75 m), luz más fuerte entre
-    // ellas y nada a menos de 6 m de la cámara: se leen franjas, no una lechada junto a los pies.
-    "    a = borde * (1.0 - 0.96 * smoothstep(0.78, 1.0, s)) * smoothstep(4.5, 9.0, vProf);",
+    "  else if (tipo == 1) {",   // gobo del lucernario: mancha de sol con la sombra de las correas (cada 2,75 m) y nubes
+    // Ronda 3 (M3): ya no son baldosas claras sobre suelo oscuro. Una mancha de sol trapezoidal (semiancho de 1,0 a 1,5 m
+    // a lo largo de la nave, algo sesgada, penumbra de 0,4 m; vL2.y = semiancho de la lámina en m) envuelve las franjas;
+    // las correas la cruzan como sombras de penumbra 0,4 m que no llegan a negro (× 0,45), y la luz es la del cielo.
+    "    float W = vL2.y > 0.0 ? vL2.y : 1.3, xm = vUv.x * W - 0.25 * vUv.y, hw = mix(1.0, 1.5, vUv.y * 0.5 + 0.5);",
+    "    float s = abs(fract((vW.z + vL2.z) / 2.75) - 0.5) * 2.75, nb = ruido2(vW.xz * 0.45);",
+    "    float borde = (1.0 - smoothstep(hw - 0.2, hw + 0.2, abs(xm))) * (1.0 - smoothstep(0.7 + 0.2 * nb, 1.0, abs(vUv.y)));",
+    // Se apaga a 1,5–3,5 m de cada puerta (z múltiplo de TRAMO): no se suma al charco de luz de la persiana.
+    "    float dzp = abs(vW.z - " + TRAMO.toFixed(1) + " * floor(vW.z / " + TRAMO.toFixed(1) + " + 0.5));",
+    "    a = borde * (1.0 - 0.55 * smoothstep(0.55, 0.95, s)) * smoothstep(4.5, 9.0, vProf) * smoothstep(1.5, 3.5, dzp);",
     "    a *= 0.6 + 0.4 * smoothstep(0.25, 0.75, ruido2(vec2(t * 0.09 + vW.z * 0.035, 3.1)));",
     "  } else if (tipo == 2) {",   // camino de luz de S3: más claro hacia la ventana y en rasante (Fresnel)
     "    vec3 V = normalize(cameraPosition - vW); float f = pow(1.0 - abs(V.y), 2.0);",
@@ -4018,7 +4064,7 @@
     "    float e = t - vL2.w;",
     "    a = smoothstep(0.0, 0.6, e) * (1.0 - smoothstep(0.35, 1.0, abs(vUv.x))) * (1.0 - smoothstep(0.55, 1.0, abs(vUv.y))) * smoothstep(4.0, 10.0, vProf);",   // ronda 2 (b4): de cerca (< 6 m) más tenues
     "  } else if (tipo == 6) {",   // grietas de la membrana de S1 que crecen en 0,3 s
-    "    float e = clamp((t - vL2.w) / 0.3, 0.0, 1.0); vec2 q = vUv * vec2(7.5, 4.0) + vec2(0.0, 0.0); vec2 c = floor(q * 1.4), f = fract(q * 1.4); float m1 = 9.0, m2 = 9.0;",
+    "    float e = clamp((t - vL2.w) / (vL2.y > 0.0 ? vL2.y : 0.3), 0.0, 1.0); vec2 q = vUv * vec2(7.5, 4.0) + vec2(0.0, 0.0); vec2 c = floor(q * 1.4), f = fract(q * 1.4); float m1 = 9.0, m2 = 9.0;",
     "    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 o = vec2(float(i), float(j)); vec2 h = vec2(hv3(vec3(c + o, 1.3)), hv3(vec3(c + o, 7.1))); float dd = length(o + h - f); if (dd < m1) { m2 = m1; m1 = dd; } else if (dd < m2) m2 = dd; }",
     "    a = (1.0 - smoothstep(0.02, 0.07, m2 - m1)) * step(r, e * 1.6) * smoothstep(1.0, 0.92, r);",
     // Ronda 1 (b3): recortadas con la silueta del arco de S1 (H 3,2 + B 5 · √(1 − (x/7,5)²)) y sobre el suelo.
@@ -4034,8 +4080,14 @@
     // Ronda 2 (ALTO 1, D7): claros de las balas enemigas en las cortinas y las láminas rasantes, como el post con el
     // aire y los rayos: entero hasta r0 (1,1 × el radio de la bala visto, entre 26 y 48 px, que cubre el anillo de
     // medida de 14–26 px) y nada desde 2·r0. El fondo local del núcleo queda como sin capas de aire.
-    "  if (tipo == 3 || tipo == 4) { for (int i = 0; i < 8; i++) { if (i >= uNBalas) break; vec3 b = uBalas[i];",
-    "    float r0 = clamp(1.1 * b.z, 26.0 * uPx, 48.0 * uPx); a *= smoothstep(r0, 2.0 * r0, length(vVista - b.xy)); } }",
+    // Ronda 3 (M2 de código): la posición en pantalla del fragmento sale de vW (exacta); x/−z interpolado por vértice caía
+    // > 100 px fuera de su sitio en los cuadros grandes (cortinas de 70 × 28 m, rasantes vistas de canto).
+    "  if (tipo == 3 || tipo == 4) { vec4 vv = viewMatrix * vec4(vW, 1.0); vec2 vista = vv.xy / max(1e-3, -vv.z);",
+    "    for (int i = 0; i < 8; i++) { if (i >= uNBalas) break; vec3 b = uBalas[i];",
+    "    float r0 = clamp(1.1 * b.z, 26.0 * uPx, 48.0 * uPx); a *= smoothstep(r0, 2.0 * r0, length(vista - b.xy)); } }",
+    // Ronda 3 (M3): claro de recompensa de T2.0 en las calcas del suelo (gauss, gobo, camino, charco de soldadura):
+    // nada a menos de 0,6 m de un pickup y entero desde 1,3 m. La columna oro queda sobre su propio suelo (D7).
+    "  if (tipo <= 2 || tipo == 7) { for (int i = 0; i < 8; i++) { if (i >= uNClaros) break; a *= smoothstep(0.6, 1.3, distance(vW.xz, uClaros[i])); } }",
     "  if (vL.z > 0.5 && vL.z < 1.5) a *= 0.85 + 0.15 * (0.5 + 0.5 * sin(6.2832 * 0.1 * t));",
     "  if (vL.z > 3.5 && vL.z < 4.5) a *= 0.9 + 0.1 * sin(6.2832 * 0.07 * t);",
     "  a *= vL.y * smoothstep(0.4, 2.0, vProf);",
@@ -4074,6 +4126,7 @@
       uK: { value: 1 },
       uEnem: { value: Array.from({ length: 8 }, function () { return new THREE.Vector4(); }) }, uNEnem: { value: 0 },
       uBalas: { value: Array.from({ length: 8 }, function () { return new THREE.Vector3(); }) }, uNBalas: { value: 0 }, uPx: { value: 1 / 576 },
+      uVolPasos: { value: 10 },   // ronda 3 (rendimiento M1): pasos de la marcha del volumen; 5 en el escalón 1
     };
     const conUniformes = function (extra) { return Object.assign({}, U, extra); };
     // Suma × alfa de destino: nada se suma sobre los cuerpos (alfa 0 en FOTO: siluetas, D1); el alfa (permiso de bloom)
@@ -4241,6 +4294,10 @@
       const L = u.length(); u.normalize();
       const e1 = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), u).normalize(), e2 = new THREE.Vector3().crossVectors(u, e1).normalize();
       const rx = 1.6 * Math.max(v.r0[0], v.r1[0]), ry = 1.6 * Math.max(v.r0[1], v.r1[1]);
+      // Ronda 3 (ALTO 1): núcleo opcional (a, b, r0, r1, k relativo al aura, perfil), dentro del cilindro del aura.
+      const nu = v.nucleo || { a: v.a, b: v.b, r0: [1, 1], r1: [1, 1], k: 0 };
+      const nA = new THREE.Vector3().fromArray(nu.a), nU = new THREE.Vector3().fromArray(nu.b).sub(nA), nL = nU.length(); nU.normalize();
+      const nE1 = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), nU).normalize(), nE2 = new THREE.Vector3().crossVectors(nU, nE1).normalize();
       const geo = new THREE.BoxGeometry(2 * rx, 2 * ry, L + 1);
       const m4 = new THREE.Matrix4().makeBasis(e1, e2, u).setPosition(a.clone().addScaledVector(u, L / 2));
       geo.applyMatrix4(m4); recursos.push(geo);
@@ -4249,6 +4306,14 @@
           uVolA: { value: a }, uVolU: { value: u }, uVolE1: { value: e1 }, uVolE2: { value: e2 },
           uVolR: { value: new THREE.Vector4(v.r0[0], v.r0[1], v.r1[0], v.r1[1]) }, uVolL: { value: new THREE.Vector3(L, Math.hypot(rx, ry), v.k) },
           uVolCol: { value: colorArte(v.color) },
+          // Ronda 3 (ALTO 1): almendra de la ventana (centro, plano z y semiejes), máscara ×m0 → ×m1 y fundido junto a la cámara.
+          uVolV: { value: new THREE.Vector4(v.ventana.c[0], v.ventana.c[1], v.ventana.c[2], v.ventana.r[0]) },
+          uVolP: { value: new THREE.Vector4(v.ventana.r[1], v.mascara[0], v.mascara[1], v.cerca) },
+          uVolF: { value: new THREE.Vector4().fromArray(v.perfil) },   // nace entre f0 y f1 y se apaga entre f2 y f3 (f: 0 en a, 1 en b)
+          uNucA: { value: nA }, uNucU: { value: nU }, uNucE1: { value: nE1 }, uNucE2: { value: nE2 },
+          uNucR: { value: new THREE.Vector4(nu.r0[0], nu.r0[1], nu.r1[0], nu.r1[1]) }, uNucL: { value: new THREE.Vector4(nL, nu.k, 0, 0) },
+          uNucF: { value: new THREE.Vector4().fromArray(nu.perfil || [0, 0.1, 0.8, 1]) },
+          uVolPz: { value: new THREE.Vector4(1e6, 1e6, 1e6, 1e6) }, uVolPk: { value: new THREE.Vector4(1, 1, 1, 1) },
         }),
         vertexShader: VS_VOL, fragmentShader: FS_VOL, side: THREE.BackSide,
         transparent: true, depthWrite: false, depthTest: false, fog: false, toneMapped: false,
@@ -4256,6 +4321,7 @@
       recursos.push(mat);
       const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.matrixAutoUpdate = false; m.renderOrder = 2; m.name = "fx-volumen";
       m.userData.liberar = function () { quitar(m); mat.dispose(); geo.dispose(); };
+      m.userData.puertasVol = mat.uniforms;   // ronda 3: actualizar() le pone las puertas
       return m;
     }
 
@@ -4293,6 +4359,8 @@
     const eventosAgita = [];
     const estadoFase = { f2: 0, vortice: 0, rafaga: 0, fase: 0 };
     let puertasVistas = new WeakMap();
+    // Ronda 3 (ALTO 1): estado de las puertas para el volumen de luz: z → { cerrada, t del último cambio }.
+    let puertasLuz = new Map();
     let vivosPrev = new Set(), plasmasPrev = new Set(), cargadorEsc = null;
     function quitar(m) { if (m.parent) m.parent.remove(m); }
     function vaciar() {
@@ -4303,7 +4371,7 @@
       [poolSuma, poolHumo].forEach(function (p) { p.n = 0; p.i = 0; p.g.instanceCount = 0; p.fin.fill(0); });
       eventosAgita.length = 0; U.uF2t.value.set(LEJOS, LEJOS);
       estadoFase.f2 = estadoFase.vortice = estadoFase.rafaga = estadoFase.fase = 0;
-      puertasVistas = new WeakMap(); vivosPrev = new Set(); plasmasPrev = new Set(); cargadorEsc = null;
+      puertasVistas = new WeakMap(); puertasLuz = new Map(); vivosPrev = new Set(); plasmasPrev = new Set(); cargadorEsc = null;
     }
     function montar(r, id, tiempo, semilla) {
       vaciar();
@@ -4311,7 +4379,8 @@
       const datos = r.fx || {};
       construirAmbiente(datos.ambiente || [], r.halos || [], semilla).forEach(function (m) { mallasSector.push(m); });
       const mh = construirHaces(datos.haces || []); if (mh) mallasSector.push(mh);
-      if (datos.volumen) mallasSector.push(construirVolumen(datos.volumen));
+      const vols = datos.volumen ? [].concat(datos.volumen) : [];
+      vols.forEach(function (v) { mallasSector.push(construirVolumen(v)); });
       const lams = datos.laminas || [];
       [false, true].forEach(function (pm) {
         const l = lams.filter(function (x) { return !!x.capa === pm; });
@@ -4324,8 +4393,7 @@
         return { a: new THREE.Vector4(h.a[0], h.a[1], h.a[2], r0), b: new THREE.Vector4(h.b[0], h.b[1], h.b[2], r1), c: new THREE.Vector3((h.a[0] + h.b[0]) / 2, (h.a[1] + h.b[1]) / 2, (h.a[2] + h.b[2]) / 2) };
       });
       // El volumen de la ventana enciende las motas que lo cruzan (HG), como un haz más.
-      const vo = datos.volumen;
-      if (vo) hacesLuz.push({ a: new THREE.Vector4(vo.a[0], vo.a[1], vo.a[2], Math.max(vo.r0[0], vo.r0[1])), b: new THREE.Vector4(vo.b[0], vo.b[1], vo.b[2], Math.max(vo.r1[0], vo.r1[1])), c: new THREE.Vector3((vo.a[0] + vo.b[0]) / 2, (vo.a[1] + vo.b[1]) / 2, (vo.a[2] + vo.b[2]) / 2) });
+      vols.forEach(function (vo) { hacesLuz.push({ a: new THREE.Vector4(vo.a[0], vo.a[1], vo.a[2], Math.max(vo.r0[0], vo.r0[1])), b: new THREE.Vector4(vo.b[0], vo.b[1], vo.b[2], Math.max(vo.r1[0], vo.r1[1])), c: new THREE.Vector3((vo.a[0] + vo.b[0]) / 2, (vo.a[1] + vo.b[1]) / 2, (vo.a[2] + vo.b[2]) / 2) }); });
       U.uViento.value.fromArray(datos.viento || [0, 0, 0]); U.uEnvoltura.value.fromArray(datos.envoltura || [40, 0]);
       U.uLuzDir.value.fromArray(datos.luzDir || [0, -1, 0]).normalize(); U.uHG.value = datos.hg || 0;
       // Ganancia de los haces y las calcas aditivas en el lineal de FOTO: la de ADITIVO_FOTO del sector (los k de wow
@@ -4347,6 +4415,8 @@
     }
     function puerta(p) {
       const antes = puertasVistas.get(p), m = p.malla;
+      const pl = puertasLuz.get(p.z);   // todas empiezan abiertas: el primer cambio que llega es un cierre
+      if (pl ? pl.cerrada !== p.cerrada : p.cerrada) puertasLuz.set(p.z, { cerrada: p.cerrada, t: ahoraSector() });
       puertasVistas.set(p, { cerrada: p.cerrada, z: p.cerrada ? m.position.z : (antes ? antes.z : m.position.z) });
       if (antes === undefined && !p.cerrada) return;   // estado inicial: nada que contar
       if (antes && antes.cerrada === p.cerrada) return;
@@ -4354,25 +4424,28 @@
       const rnd = crearRng(hash32(tic, 7, Math.round(z * 64), p.cerrada ? 1 : 2, id === "S1" ? 1 : id === "S2" ? 2 : 3));
       if (!p.cerrada) {
         contar("puerta.abre");
-        const clon = clonCompartido(m); clon.position.z = z; clon.name = "fx-puerta";
-        ctx.escena().add(clon); clones.push({ malla: clon, t0: t, tipo: id, dur: id === "S1" ? 0.3 : id === "S2" ? 0.45 : 0.6 });
+        // Ronda 3 (b7): con el jugador a menos de 6 m de la membrana, el agrietado dura 0,15 s (no se cruza «cerrada»).
+        const dg = id === "S1" && Math.abs(ctx.jugador().pos.z - z) < 6 ? 0.15 : 0.3;
+        const clon = clonCompartido(m); clon.position.z = id === "S3" ? z - 0.25 : z; clon.name = "fx-puerta";
+        ctx.escena().add(clon); clones.push({ malla: clon, t0: t, tipo: id, dur: id === "S1" ? dg : id === "S2" ? 0.45 : 0.6 });
+        if (id === "S2") { clon.scale.set(1, 0.65, 1); clon.position.y = 6.3 * 0.35; }   // ronda 3 (b5): ya subida un 35 % en el primer fotograma
         if (id === "S1") {
-          // La membrana se agrieta en 0,3 s y estalla en 120 esquirlas con escarcha.
-          const lm = mallaLaminas([{ tipo: "grietas", p: [0, 3.6, z + 0.06], eu: [1, 0, 0], ev: [0, 1, 0], w: 7.5, h: 4.6, color: 0xdcefff, k: 0.85, t0: t }], false, 7);
-          escena.add(lm); laminasEvento.push({ malla: lm, fin: t + 0.3 });   // ronda 1 (b3): lo mismo que la membrana
+          // La membrana se agrieta en dg (0,3 s; 0,15 s de cerca) y estalla en 120 esquirlas con escarcha.
+          const lm = mallaLaminas([{ tipo: "grietas", p: [0, 3.6, z + 0.06], eu: [1, 0, 0], ev: [0, 1, 0], w: 7.5, h: 4.6, color: 0xdcefff, k: 0.85, t0: t, alto: dg }], false, 7);
+          escena.add(lm); laminasEvento.push({ malla: lm, fin: t + dg });   // ronda 1 (b3): lo mismo que la membrana
           for (let i = 0; i < 120; i++) {
             const x = (rnd() * 2 - 1) * 6.8, y = 0.3 + rnd() * 6.4, c = lin(i % 3 ? 0xcfe6f5 : 0xffffff, 0.85);
-            emitir(poolSuma, { aP: [x, y, z + 0.1, t + 0.3], aV: [x * 0.25 + (rnd() - 0.5) * 2, 1 + rnd() * 3, 2 + rnd() * 5, 1.2 + rnd()], aW: [0, 0, 0, 0],
+            emitir(poolSuma, { aP: [x, y, z + 0.1, t + dg], aV: [x * 0.25 + (rnd() - 0.5) * 2, 1 + rnd() * 3, 2 + rnd() * 5, 1.2 + rnd()], aW: [0, 0, 0, 0],
               aF: [9.8, 0.4, 0, rnd() * 900], aS: [0.06 + rnd() * 0.12, 0.05, FX_TIPO.esquirla, FX_MODO.evento], aC: [c.r, c.g, c.b, 0.95], aX: [0, 0, 0, 0], aY: [0, 0, 0, FX_BANDERA.rebote | FX_BANDERA.minimo] });
           }
           // Ronda 2 (M2): anillo de vaho claro que se abre en el plano de la membrana, como lámina (las partículas quedaban
           // recortadas por el tope de tamaño del 18 % del alto y se leían como un aro fijo): radio de 1,5 a 7,5 m en 0,5 s
           // y alfa que cae a 0. Recortado al arco de S1 como las grietas.
-          const la = mallaLaminas([{ tipo: "anillo", p: [0, 3.4, z + 0.12], eu: [1, 0, 0], ev: [0, 1, 0], w: 7.6, h: 7.6, color: 0xe4eef5, k: 0.5, t0: t + 0.28 }], true, 7);
-          escena.add(la); laminasEvento.push({ malla: la, fin: t + 0.8 });
+          const la = mallaLaminas([{ tipo: "anillo", p: [0, 3.4, z + 0.12], eu: [1, 0, 0], ev: [0, 1, 0], w: 7.6, h: 7.6, color: 0xe4eef5, k: 0.5, t0: t + dg - 0.02 }], true, 7);
+          escena.add(la); laminasEvento.push({ malla: la, fin: t + dg + 0.5 });
           for (let i = 0; i < 40; i++) {
             const x = (rnd() * 2 - 1) * 7, y = 0.2 + rnd() * 6, c = lin(0xe4eef5, 0.9);
-            emitir(poolHumo, { aP: [x, y, z + 0.2, t + 0.28], aV: [(rnd() - 0.5) * 1.2, 0.2 + rnd() * 0.5, 1 + rnd() * 2, 1.6 + rnd() * 1.4], aW: [0, 0, 0, 0],
+            emitir(poolHumo, { aP: [x, y, z + 0.2, t + dg - 0.02], aV: [(rnd() - 0.5) * 1.2, 0.2 + rnd() * 0.5, 1 + rnd() * 2, 1.6 + rnd() * 1.4], aW: [0, 0, 0, 0],
               aF: [0.3, 1.2, 0.15, rnd() * 900], aS: [0.5 + rnd() * 0.6, 2.2, FX_TIPO.humo, FX_MODO.evento], aC: [c.r, c.g, c.b, 0.22], aX: [0, 0, 0, 0], aY: [0, 0, 0, 0] });
           }
           contar("puerta.esquirlas", 120);
@@ -4468,7 +4541,12 @@
       for (const e of ctx.enemigos()) if (!e.muerto && e.grupo) enemCerca.push(e);
       enemCerca.sort(function (a, b) { return a.grupo.position.distanceToSquared(camara.position) - b.grupo.position.distanceToSquared(camara.position); });
       U.uNEnem.value = Math.min(8, enemCerca.length);
-      for (let i = 0; i < U.uNEnem.value; i++) { const g = enemCerca[i].grupo.position; U.uEnem.value[i].set(g.x, g.y + 1.0, g.z, 1.8); }
+      // Ronda 3 (b6): la torreta tiene el grupo a su altura (1,6 m) y el pie en el suelo: su centro va a 1 m de altura,
+      // con radio 1,9 (antes a 2,6 m: las chispas de soldadura caían delante de su pie sin apagarse).
+      for (let i = 0; i < U.uNEnem.value; i++) {
+        const e = enemCerca[i], g = e.grupo.position;
+        if (e.tipo === "torreta") U.uEnem.value[i].set(g.x, 1.0, g.z, 1.9); else U.uEnem.value[i].set(g.x, g.y + 1.0, g.z, 1.8);
+      }
       // Ronda 2 (ALTO 1): las ≤ 8 balas enemigas más cercanas (las de clarosBalas, ya ordenadas) en espacio de vista
       // (x/−z, y/−z) con su radio visto (0,45 m); uPx es un píxel del destino en esas unidades.
       let nb = 0;
@@ -4499,7 +4577,7 @@
         const e = t - c.t0;
         if (e < 0) return true;
         if (e > c.dur + 0.05) { quitar(c.malla); return false; }
-        if (c.tipo === "S1") { c.malla.visible = e < 0.3; return true; }   // se agrieta y estalla
+        if (c.tipo === "S1") { c.malla.visible = e < c.dur; return true; }   // se agrieta y estalla
         if (c.tipo === "S2") {
           // Ronda 1 (ALTO 2, b9): se enrolla hacia el cajón (pivote arriba, y 6,3) en vez de subir entera atravesando la
           // cercha; empieza ya subida un 30 %.
@@ -4507,16 +4585,29 @@
           c.malla.scale.set(1, q, 1); c.malla.position.y = 6.3 * (1 - q);
           return true;
         }
-        // Iris de S3 (ronda 2, M3): las hojas giran 90° en su plano (eje del pasillo) y se recogen hacia la pupila
-        // (escala radial 1 → 0 alrededor del centro del ojo (0; 2,9)). Antes se abrían ×2,8 y el aro de la pupila
-        // cruzaba el pasillo como un aro de canto; ahora nunca sale del contorno del marco y a +20 tics cubre ≤ 60 %.
-        const k = sat01(e / c.dur), s = k * k * (3 - 2 * k), th = s * Math.PI / 2, q = Math.max(0.001, 1 - s);
+        // Iris de S3 (ronda 3, M4): el clon (el aro de latón opaco, con el ojo hueco) gira 45° en su plano y crece ×1 → ×3
+        // alrededor del centro del ojo (0; 2,9): el hueco se abre desde el centro y las hojas se retraen hacia el marco.
+        // Lo que sale del contorno del pasillo queda detrás de paredes, suelo y techo (el clon va 0,25 m por detrás del
+        // plano de la puerta, así que el marco también lo tapa). Nunca se pone de canto ni queda nada en el centro.
+        const k = sat01(e / c.dur), s = 1 - (1 - k) * (1 - k) * (1 - k), th = s * Math.PI / 4, q = 1 + 2 * s;
         c.malla.rotation.z = th; c.malla.scale.set(q, q, 1);
         // Rotar y escalar alrededor de (0; 2,9): p' = R·S·(p − c) + c, con el origen del clon en (0; 0).
         c.malla.position.set(2.9 * q * Math.sin(th), 2.9 - 2.9 * q * Math.cos(th), c.malla.position.z);
         return true;
       });
       laminasEvento = laminasEvento.filter(function (l) { if (t > l.fin) { quitar(l.malla); l.malla.geometry.dispose(); return false; } return true; });
+      // Ronda 3 (ALTO 1): el volumen de la ventana sabe qué puertas del pasillo están cerradas. Al cerrarse, la luz de su
+      // lado se apaga en 0,35 s hasta una fuga del 20 %; al abrirse vuelve en 0,8 s (la luz entra por el ojo). Función
+      // del tiempo desde el cambio: la misma partida da la misma imagen.
+      mallasSector.forEach(function (m) {
+        const u = m.userData.puertasVol; if (!u) return;
+        let i = 0; u.uVolPz.value.set(1e6, 1e6, 1e6, 1e6); u.uVolPk.value.set(1, 1, 1, 1);
+        puertasLuz.forEach(function (e, z) {
+          if (i >= 4) return;
+          const k = e.cerrada ? 1 - sat01((t - e.t) / 0.35) : sat01((t - e.t) / 0.8);
+          u.uVolPz.value.setComponent(i, z); u.uVolPk.value.setComponent(i, 0.2 + 0.8 * k * k * (3 - 2 * k)); i++;
+        });
+      });
     }
 
     return {
@@ -4525,7 +4616,7 @@
       // Ronda 1 (M8): en el escalón 1 de la calidad automática, la mitad de las partículas de ambiente de cada clase (los
       // halos siempre), sin reconstruir búferes.
       escalon: function (nivel) {
-        mitadAmbiente = nivel >= 1;
+        mitadAmbiente = nivel >= 1; U.uVolPasos.value = mitadAmbiente ? 5 : 10;
         mallasSector.forEach(function (m) { if (m.userData.nMitad !== undefined) m.geometry.instanceCount = mitadAmbiente ? m.userData.nMitad : m.geometry.attributes.aP.count; });
       },
       // Pase P0b: dibuja la escena FX sobre lo ya pintado, sin borrar. Con la profundidad resuelta de FOTO (MSAA), las
@@ -4635,7 +4726,9 @@
         color: 0xfff2e0, k: 0.085, yMin: 4.5 });   // ronda 2 (M1): color de luz de día, no marrón
     }
     // Gobo de las correas en el suelo (franjas de 0,4 m cada 4,4 m) con nubes que pasan.
-    laminas.push({ tipo: "gobo", p: [-2.0, 0.018, (g.zIni + g.zFin) / 2], w: 1.3, h: g.largo / 2 - 2, color: 0xfff0dc, k: 0.035 });   // ronda 2 (M1)
+    // Ronda 3 (M3): lámina de 2 m de semiancho (alto = semiancho para el shader), luz fría del cielo, k más bajo y en
+    // x = −1 (fuera de los charcos de sodio de x = ±3,6): las franjas no pasan de 170 de luma.
+    laminas.push({ tipo: "gobo", p: [-1.0, 0.018, (g.zIni + g.zFin) / 2], w: 2.0, h: g.largo / 2 - 2, alto: 2.0, color: 0xd6e0f0, k: 0.018 });
     ambiente.push(
       { clase: "polvo", n: 1800, p: [0, 4.5, 0], x: [7.2, 4.5, 20], v: [0, -0.04, 0], vv: [0.05, 0.03, 0.05], vida: [30, 40], aleteo: 0.3,
         tam: [0.035, 0.06], color: 0xb8a890, k: 0.6, alfa: 0.25, haz: 1, claros: true, banderas: ["envolver"] },
@@ -4648,8 +4741,9 @@
       const z = -TRAMO * k - 9.0, fase = faseFx(k + 3), per = 1.7;
       ambiente.push(
         { clase: "soldadura", n: 48, modo: "rafaga", tipo: "chispa", p: [-5.0, 3.5, z], fase: fase, periodo: per, rafaga: 0.6, ranuras: 48,
-          v: [0.8, 0.3, 0], vv: [2.4, 1.8, 2.4], g: 9.8, arrastre: 0.6, vida: [0.6, 1.1], tam: [0.06, 0.04], tau: 0.09, color: 0xffffff, alfa: 1,
+          v: [0.8, 0.3, 0], vv: [2.4, 1.8, 2.4], g: 9.8, arrastre: 0.6, vida: [0.6, 1.1], tam: [0.06, 0.04], tau: 0.09, color: 0xffffff, k: 3, alfa: 1,
           banderas: ["rebote", "rampa", "enemigos"] },   // ronda 1 (b7): se apagan junto a un enemigo vivo en pantalla
+        // Ronda 3 (M5): k 3 (el lineal de FOTO de S2 va con ADITIVO_FOTO × 18): la cabeza blanca HDR entra en el bloom.
         { clase: "arco", n: 1, modo: "estatico", tipo: "halo", p: [-5.0, 3.55, z], gate: [per, 0.6, fase * per], vida: [1, 1], tam: [0.5, 0.5],
           color: 0xcfe6ff, k: 2.6, banderas: ["arco"] },
         { clase: "humoSoldadura", n: 7, mezcla: "capa", tipo: "humo", p: [-5.0, 3.9, z], x: [0.15, 0.1, 0.15], v: [0.15, 0.3, 0], vv: [0.1, 0.1, 0.1],
@@ -4685,10 +4779,14 @@
 
   function fxDatosS3(n) {
     const g = lucesPasillo(n), zV = g.zFin, haces = [], laminas = [], ambiente = [];
-    // Haz de la ventana-ojo (elipse 4,2 × 2,2 m que se abre 1,4× en 16 m) y dos haces finos por las juntas del techo.
-    // Ronda 2 (ALTO 3): el haz de la ventana es un volumen (columna que entra por el ojo y baja hacia la cámara hasta
-    // apoyarse en el camino de luz); el cono de cáscara se veía de punta y no aportaba nada en el aire.
-    const volumen = { a: [0.3, 3.4, zV + 0.2], b: [0.2, 0.2, zV + 38], r0: [3.4, 1.6], r1: [4.4, 2.4], color: 0xffb07a, k: 0.024 };
+    // Haz de la ventana-ojo y dos haces finos por las juntas del techo. Ronda 2 (ALTO 3): el haz de la ventana es un
+    // volumen; el cono de cáscara se veía de punta y no aportaba nada en el aire.
+    // Ronda 3 (ALTO 1): un aura larga (el polvo encendido delante del ojo, lo que se ve desde el pasillo encima y alrededor
+    // de la ventana) y un núcleo que entra por el ojo y cae al suelo a 16 m (la columna que se ve de lado). Ninguno se pinta
+    // dentro de la almendra de la ventana agrandada ×1,25–1,7: el asiento y las agujas siguen recortados (§9.1).
+    const volumen = { a: [0.3, 3.6, zV + 0.2], b: [0.2, 2.6, zV + 40], r0: [4.5, 2.2], r1: [6.5, 3.6], color: 0xffb07a, k: 0.008, perfil: [0, 0.1, 0.75, 1],
+      nucleo: { a: [0.3, 3.8, zV + 0.3], b: [0.2, 0.0, zV + 16], r0: [4.0, 1.5], r1: [4.6, 2.1], perfil: [0, 0.05, 0.8, 1], k: 16 },
+      ventana: { c: [0, 3.3, zV], r: [6.6, 2.6] }, mascara: [1.25, 1.7], cerca: 6 };
     haces.push({ forma: "cono", a: [-3.0, 6.25, zV + 7], b: [-3.6, 1.5, zV + 9], r0: 0.1, r1: 0.35, lados: 8, color: 0xff9a6c, k: 0.05, yMin: 2.6, mod: 4 });
     haces.push({ forma: "cono", a: [2.8, 6.25, zV + 12], b: [3.4, 1.5, zV + 14], r0: 0.1, r1: 0.35, lados: 8, color: 0xff9a6c, k: 0.05, yMin: 2.6, mod: 4 });
     // Camino de luz de la ventana a la cámara (T2.2), más claro hacia la ventana y en rasante. Ronda 1 (ALTO 5): llega
@@ -5522,7 +5620,8 @@
     function clarosBalas() {
       clarosLista.length = 0;
       for (const b of balas) if (!b.muerta) clarosLista.push(b.pos);
-      if (clarosLista.length > N_CLAROS) clarosLista.sort(function (a, b) { return a.distanceToSquared(camara.position) - b.distanceToSquared(camara.position); });
+      // Ronda 3 (b3): ordenadas por cercanía en cuanto pasan de 8 (las 8 primeras van a fx: partículas, láminas y volumen).
+      if (clarosLista.length > 8) clarosLista.sort(function (a, b) { return a.distanceToSquared(camara.position) - b.distanceToSquared(camara.position); });
       return clarosLista;
     }
     // Ronda 3 (M2): fuente de rayos en la membrana de la puerta cerrada más cercana por delante (S1), a menos de 60 m.
@@ -5642,7 +5741,8 @@
           fx = crearFx(renderer, { reducir: reducirMovimiento, ctx: ctxFx });
           if (nivelEscalon >= 1) fx.escalon(1);
           [luzHemi, luzSol, luzRelleno].forEach(function (l) { l.layers.enable(2); });
-        } catch (err) { liberarFx(); }   // ronda 2 (b7): libera lo que crearFx o escalon dejaran creado
+        } catch (err) { liberarFx(); }   // ronda 2 (b7): si falla escalon o lo de después, libera fx. Ronda 3 (b9): si falla
+        // crearFx, fx sigue null y no hay nada que liberar aquí (lo creado aún no subió nada a la GPU y lo recoge el GC).
       }
       // El primer ajuste con FOTO crea los render targets (ronda 2, M6): si falla, ruta directa.
       try { ajustarTamano(); } catch (err) { if (!foto) throw err; fallaFoto(); ajustarTamano(); }
