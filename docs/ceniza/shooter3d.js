@@ -3813,11 +3813,12 @@
     // Ronda 4 (b1): cerca de un enemigo vivo, la chispa con rampa pierde la cabeza blanca y el HDR, y el arco de
     // soldadura se apaga: la soldadura encima de la torreta no florece como un fogonazo. «Cerca» es en el mundo (su
     // radio en xz + 0,6 m, a cualquier altura) o en pantalla (a menos de 2,2–3,5 radios vistos: la estación de z −9
-    // queda encima de la torreta de S2 vista desde la entrada, aunque esté a 5 m de ella).
+    // queda encima de la torreta de S2 vista desde la entrada, aunque esté a 5 m de ella). Ronda 5 (M1): el tope escala
+    // por el canal mayor y conserva el tono (canal a canal dejaba el naranja en amarillo limón).
     "  float sinCab = 0.0;",
     "  if (bit(fl, 64.0) > 0.5 || bit(fl, 512.0) > 0.5) { for (int i = 0; i < 8; i++) { if (i >= uNEnem) break; sinCab = max(sinCab, 1.0 - smoothstep(uEnem[i].w, uEnem[i].w + 0.6, distance(p.xz, uEnem[i].xz)));",
     "      vec4 e = viewMatrix * vec4(uEnem[i].xyz, 1.0); if (e.z > -0.5) continue; float re = uEnem[i].w / -e.z; sinCab = max(sinCab, 1.0 - smoothstep(2.2 * re, 3.5 * re, length(mv.xy / dist - e.xy / -e.z))); }",
-    "    if (bit(fl, 512.0) > 0.5) al *= 1.0 - sinCab; else col = mix(col, min(col, vec3(0.9)), sinCab); }",
+    "    if (bit(fl, 512.0) > 0.5) al *= 1.0 - sinCab; else col *= mix(1.0, min(1.0, 0.9 / max(1e-4, max(col.r, max(col.g, col.b)))), sinCab); }",
     // Ronda 1 (ALTO 3): el humo se aparta de los enemigos vivos en pantalla (silueta D1), contando el radio del sprite.
     "  if (bit(fl, 4096.0) > 0.5) { vec2 pp = mv.xy / dist; float rs = 0.5 * tam / dist;",
     "    for (int i = 0; i < 8; i++) { if (i >= uNEnem) break; vec4 e = viewMatrix * vec4(uEnem[i].xyz, 1.0); if (e.z > -0.5) continue;",
@@ -4687,10 +4688,11 @@
       montar: montar, vaciar: vaciar, puerta: puerta, paso: paso, actualizar: actualizar, animarClones: animarClones,
       // Ronda 4 (b8): al perder el contexto se sueltan ya los clones y las láminas de evento vivos (con el contexto
       // perdido, delete* no avisa; si se liberaban con el contexto nuevo, WebGL avisaba «object does not belong to this
-      // context»). Las umbrales de una puerta abierta se pierden hasta su próximo cambio: solo visual.
+      // context»). Ronda 5 (M2): los umbrales oro de las puertas abiertas (fin Infinity) se conservan; sus búferes se
+      // vuelven a subir con el contexto nuevo. Solo se sueltan las láminas pasajeras.
       perderContexto: function () {
         clones.forEach(soltarClon); clones = [];
-        laminasEvento.forEach(function (l) { quitar(l.malla); l.malla.geometry.dispose(); }); laminasEvento = [];
+        laminasEvento = laminasEvento.filter(function (l) { if (l.fin === Infinity) return true; quitar(l.malla); l.malla.geometry.dispose(); return false; });
       },
       // Ronda 1 (M8): en el escalón 1 de la calidad automática, la mitad de las partículas de ambiente de cada clase (los
       // halos siempre), sin reconstruir búferes.
