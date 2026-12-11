@@ -87,6 +87,8 @@
   const RADIO_COLUMNA_PASILLO = 0.6;
   const RADIO_COLUMNA_ARENA = 1.1;
   const ALTO_COLUMNA_PASILLO = 5;
+  const ALTURA_MURO_FX = 5;          // alto del muro recto donde se marca un impacto en S2 (6,5 m) y S3 (5,0 m, el más bajo) (visual)
+  const ALTURA_BOVEDA_FX = 3.2;      // S1: arranque de la bóveda (H de escenarioS1); por encima no hay muro recto (visual)
   const RADIO_CUERPO_COLOSO = 3.2;
   const PREP_GOLPE = 0.35;           // asalto y élite se detienen este tiempo antes de golpear
   const MARGEN_GOLPE = 0.3;          // el golpe acierta si el viajero sigue a menos de rango + margen
@@ -353,17 +355,18 @@
     ".ceniza3d-canvas:focus-visible{outline:2px solid #ffd54a;outline-offset:-4px}",
     ".ceniza3d-hud{position:absolute;top:0;left:0;right:0;bottom:0;pointer-events:none}",
     // Ronda 2 (b1): el fondo del bloque superior se funde también arriba y abajo (elipse), sin caja de bordes duros.
-    ".ceniza3d-sup{position:absolute;top:10px;left:14px;right:120px;margin:-10px 0 0 -14px;padding:10px 0 12px 14px;text-shadow:0 0 2px #000,0 0 2px #000,0 0 4px #000,0 0 8px rgba(0,0,0,.85),0 1px 3px #000;line-height:1.35;background:radial-gradient(75% 50% at 16% 50%,rgba(6,8,12,.55),rgba(6,8,12,.34) 55%,rgba(6,8,12,0))}",
+    // Ronda 1 (legibilidad, medido): los degradados suben (0,8 en el centro) para que objetivo, sector, vida y munición lleguen a 4,5:1 (3:1 en 22 px) sobre el hielo claro, sin caja.
+    ".ceniza3d-sup{position:absolute;top:10px;left:14px;right:120px;margin:-10px 0 0 -14px;padding:10px 0 12px 14px;text-shadow:0 0 2px #000,0 0 2px #000,0 0 4px #000,0 0 8px rgba(0,0,0,.85),0 1px 3px #000;line-height:1.35;background:radial-gradient(75% 50% at 16% 50%,rgba(6,8,12,.8),rgba(6,8,12,.6) 55%,rgba(6,8,12,0))}",
     ".ceniza3d-sector{font-size:14px;font-weight:700;letter-spacing:.04em}",
     ".ceniza3d-objetivo{font-size:13px}",
     // Ronda 2 (M8): vida, enemigos, arma y munición con la sombra apilada del bloque superior (≥ 3:1 sobre el hielo de S1).
-    ".ceniza3d-enemigos{position:absolute;top:10px;right:14px;font-size:13px;text-shadow:0 0 2px #000,0 0 2px #000,0 0 4px #000,0 0 8px rgba(0,0,0,.85),0 1px 3px #000}",
+    ".ceniza3d-enemigos{position:absolute;top:4px;right:8px;padding:6px;background:radial-gradient(closest-side,rgba(6,8,12,.8),rgba(6,8,12,0));font-size:13px;text-shadow:0 0 2px #000,0 0 2px #000,0 0 4px #000,0 0 8px rgba(0,0,0,.85),0 1px 3px #000}",
     ".ceniza3d-vida{position:absolute;left:14px;bottom:14px;width:min(260px,45%)}",
     ".ceniza3d-vida-barra{height:10px;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.35);border-radius:3px;overflow:hidden}",
     ".ceniza3d-vida-relleno{height:100%;width:100%;background:#e8604c;transition:width .15s linear}",
-    ".ceniza3d-vida-texto{margin-top:4px;font-size:13px;text-shadow:0 0 2px #000,0 0 2px #000,0 0 4px #000,0 0 8px rgba(0,0,0,.85),0 1px 3px #000}",
-    ".ceniza3d-arma{position:absolute;right:14px;bottom:44px;font-size:14px;font-weight:700;text-shadow:0 0 2px #000,0 0 2px #000,0 0 4px #000,0 0 8px rgba(0,0,0,.85),0 1px 3px #000;text-align:right}",
-    ".ceniza3d-municion{position:absolute;right:14px;bottom:14px;font-size:22px;font-weight:700;text-shadow:0 0 2px #000,0 0 2px #000,0 0 4px #000,0 0 8px rgba(0,0,0,.85),0 1px 3px #000;font-variant-numeric:tabular-nums}",
+    ".ceniza3d-vida-texto{margin:4px 0 0 -8px;padding:6px 8px;background:radial-gradient(closest-side,rgba(6,8,12,.8),rgba(6,8,12,0));font-size:13px;text-shadow:0 0 2px #000,0 0 2px #000,0 0 4px #000,0 0 8px rgba(0,0,0,.85),0 1px 3px #000}",
+    ".ceniza3d-arma{position:absolute;right:8px;bottom:38px;padding:6px;background:radial-gradient(closest-side,rgba(6,8,12,.92),rgba(6,8,12,.55) 70%,rgba(6,8,12,0));font-size:14px;font-weight:700;text-shadow:0 0 2px #000,0 0 2px #000,0 0 4px #000,0 0 8px rgba(0,0,0,.85),0 1px 3px #000;text-align:right}",
+    ".ceniza3d-municion{position:absolute;right:8px;bottom:8px;padding:6px;background:radial-gradient(closest-side,rgba(6,8,12,.8),rgba(6,8,12,0));font-size:22px;font-weight:700;text-shadow:0 0 2px #000,0 0 2px #000,0 0 4px #000,0 0 8px rgba(0,0,0,.85),0 1px 3px #000;font-variant-numeric:tabular-nums}",
     ".ceniza3d-mira{position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px}",
     ".ceniza3d-mira::before,.ceniza3d-mira::after{content:'';position:absolute;background:rgba(255,255,255,.9);box-shadow:0 0 2px #000}",
     ".ceniza3d-mira::before{left:8px;top:0;width:2px;height:18px}",
@@ -4164,7 +4167,7 @@
     const LEJOS = 1e6;
     // Uniformes compartidos por las dos instancias de partículas (aditiva y premultiplicada), los haces y las láminas.
     const U = {
-      uT: { value: 0 }, uReducir: { value: opc.reducir ? 1 : 0 }, uViento: { value: v3() }, uRafaga: { value: 0 }, uF2: { value: 0 },
+      uT: { value: 0 }, uReducir: { value: (typeof opc.reducir === "function" ? opc.reducir() : opc.reducir) ? 1 : 0 }, uViento: { value: v3() }, uRafaga: { value: 0 }, uF2: { value: 0 },
       uF2t: { value: new THREE.Vector2(LEJOS, LEJOS) }, uVortice: { value: 0 }, uNucleo: { value: v3() }, uNHaces: { value: 0 }, uHazK: { value: 1 },
       uHazA: { value: Array.from({ length: 8 }, function () { return new THREE.Vector4(); }) },
       uHazB: { value: Array.from({ length: 8 }, function () { return new THREE.Vector4(); }) },
@@ -4219,7 +4222,8 @@
       g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
       const malla = new THREE.Mesh(g, mat);
       malla.frustumCulled = false; malla.matrixAutoUpdate = false; malla.renderOrder = orden; malla.name = "fx-" + nombre;
-      return { g: g, a: datos, cap: capacidad, n: 0, i: 0, malla: malla, nombre: nombre, fin: new Float32Array(capacidad) };
+      // lo/hi: rango de huecos escritos desde la última subida (ronda 0, rendimiento); n: índice usado más alto + 1.
+      return { g: g, a: datos, cap: capacidad, n: 0, i: 0, lo: capacidad, hi: -1, malla: malla, nombre: nombre, fin: new Float32Array(capacidad) };
     }
     // Pools de evento (anillo de memoria fija; nunca contienen balas ni telégrafos).
     const poolSuma = crearPool(FX_CAPACIDAD.aditivo, matSuma, "aditivo", 6), poolHumo = crearPool(FX_CAPACIDAD.humo, matCapa, "humo", 5);
@@ -4229,13 +4233,32 @@
     const ahoraSector = function () { return ctx.tiempo() - t0Sector; };
     const diag = { emitidas: {}, sobrescritasVivas: 0, avisosHuerfanos: 0 };
     const contar = function (clase, n) { diag.emitidas[clase] = (diag.emitidas[clase] || 0) + (n === undefined ? 1 : n); };
-    // Escribe una instancia (objeto plano con los 8 vec4) en el anillo; aP[3] es el t0 del evento (tiempo del sector).
+    // Escribe una instancia (objeto plano con los 8 vec4) en el primer hueco libre (fin ≤ ahora, desde el principio).
+    // Ronda 0 (rendimiento): antes pool.n subía hasta la capacidad y nunca bajaba, así que tras un combate sostenido se
+    // dibujaban todas las instancias caducadas. Con huecos bajos primero, los vivos quedan compactos al principio y
+    // subirPool() deja instanceCount en el índice vivo más alto. Sin hueco se sobrescribe el anillo, como antes.
+    // aP[3] es el t0 del evento (tiempo del sector). Las subidas se hacen una vez por fotograma (subirPool).
     function emitir(pool, q) {
-      const i = pool.i;
-      if (pool.fin[i] > ahoraSector()) diag.sobrescritasVivas++;
-      ATR.forEach(function (n) { pool.a[n].array.set(q[n] || [0, 0, 0, 0], i * 4); pool.a[n].addUpdateRange(i * 4, 4); pool.a[n].needsUpdate = true; });
-      pool.fin[i] = q.aP[3] + q.aV[3];
-      pool.i = (i + 1) % pool.cap; pool.n = Math.min(pool.cap, pool.n + 1); pool.g.instanceCount = pool.n;
+      const ahora = ahoraSector(), fin = pool.fin;
+      let i = -1;
+      for (let k = 0; k < pool.cap; k++) if (fin[k] <= ahora) { i = k; break; }
+      if (i < 0) { i = pool.i; diag.sobrescritasVivas++; pool.i = (i + 1) % pool.cap; }
+      ATR.forEach(function (n) { pool.a[n].array.set(q[n] || [0, 0, 0, 0], i * 4); });
+      fin[i] = q.aP[3] + q.aV[3];
+      pool.n = Math.max(pool.n, i + 1);
+      if (i < pool.lo) pool.lo = i;
+      if (i > pool.hi) pool.hi = i;
+    }
+    // Ronda 0 (rendimiento): una sola subida por atributo y fotograma, con el rango que cubre lo escrito desde la última
+    // (antes, un rango por emisión y atributo: 124 llamadas bufferSubData por fotograma pintado en ráfaga de rifle, medidas), y
+    // instanceCount hasta el índice vivo más alto (fin > t). Se llama desde actualizar, antes de pintar.
+    function subirPool(pool, t) {
+      let tope = 0;
+      for (let k = pool.n - 1; k >= 0; k--) if (pool.fin[k] > t) { tope = k + 1; break; }
+      pool.g.instanceCount = tope;
+      if (pool.hi < pool.lo) return;
+      ATR.forEach(function (n) { const a = pool.a[n]; a.addUpdateRange(pool.lo * 4, (pool.hi - pool.lo + 1) * 4); a.needsUpdate = true; });
+      pool.lo = pool.cap; pool.hi = -1;
     }
     const lin = function (hex, k) { const c = colorArte(hex); if (k !== undefined) c.multiplyScalar(k); return c; };
 
@@ -4425,7 +4448,7 @@
       mallasSector = []; hacesLuz = [];
       clones.forEach(soltarClon); clones = [];
       laminasEvento.forEach(function (l) { quitar(l.malla); l.malla.geometry.dispose(); }); laminasEvento = []; calcasVivas = [];
-      [poolSuma, poolHumo].forEach(function (p) { p.n = 0; p.i = 0; p.g.instanceCount = 0; p.fin.fill(0); });
+      [poolSuma, poolHumo].forEach(function (p) { p.n = 0; p.i = 0; p.lo = p.cap; p.hi = -1; p.g.instanceCount = 0; p.fin.fill(0); });
       eventosAgita.length = 0; U.uF2t.value.set(LEJOS, LEJOS);
       estadoFase.f2 = estadoFase.vortice = estadoFase.rafaga = estadoFase.fase = 0;
       puertasVistas = new WeakMap(); puertasLuz = new Map(); vivosPrev = new Set(); plasmasPrev = new Set(); cargadorEsc = null;
@@ -4621,7 +4644,8 @@
     // Con movimiento reducido el combate nuevo no se expande: sin ondas, sin crecimiento y con las partículas casi quietas.
     // Calidad baja no tiene motor FX (crearFx va con FOTO, o sea calidad alta): allí solo hay marcas del DOM y sonido.
     let serieCombate = 0, calcasVivas = [];
-    const reducirFx = !!(opc && opc.reducir);
+    // Ronda 1 (legibilidad): la preferencia se lee en cada uso (opc.reducir puede ser una función con el valor vivo).
+    const reducirFx = function () { return !!(opc && (typeof opc.reducir === "function" ? opc.reducir() : opc.reducir)); };
     const CALCAS_MAX = 24;
     function azarCombate(t, clase) {
       serieCombate = (serieCombate + 1) >>> 0;
@@ -4629,11 +4653,11 @@
     }
     // Partícula de evento. o: { tipo, tam, crece, g, arr, tau, espera, banderas, alfa, c, humo }.
     function parte(p, v, vida, t, az, o) {
-      const tam = o.tam, k = reducirFx ? 0.2 : 1;
+      const tam = o.tam, k = reducirFx() ? 0.2 : 1;
       emitir(o.humo ? poolHumo : poolSuma, {
         aP: [p.x, p.y, p.z, t + (o.espera || 0)], aV: [v.x * k, v.y * k, v.z * k, vida], aW: [0, 0, 0, 0],
-        aF: [reducirFx ? 0 : (o.g || 0), reducirFx ? 0 : (o.arr || 0), 0, az() * 900],
-        aS: [tam, tam * (o.crece === undefined || reducirFx ? 1 : o.crece), o.tipo, FX_MODO.evento],
+        aF: [reducirFx() ? 0 : (o.g || 0), reducirFx() ? 0 : (o.arr || 0), 0, az() * 900],
+        aS: [tam, tam * (o.crece === undefined || reducirFx() ? 1 : o.crece), o.tipo, FX_MODO.evento],
         aC: [o.c.r, o.c.g, o.c.b, o.alfa === undefined ? 1 : o.alfa], aX: [0, 0, 0, o.tau || 0], aY: [0, 0, 0, o.banderas || 0],
       });
     }
@@ -4648,7 +4672,7 @@
     }
     // Onda de choque o aviso en el suelo: anillo que se abre en dur s (lámina «onda», premultiplicada).
     function onda(p, radio, dur, color) {
-      if (reducirFx) return;   // la onda es movimiento: con movimiento reducido no se abre
+      if (reducirFx()) return;   // la onda es movimiento: con movimiento reducido no se abre
       const t = ahoraSector();
       const m = mallaLaminas([{ tipo: "onda", p: [p.x, 0.05, p.z], eu: [1, 0, 0], ev: [0, 0, 1], w: radio, h: radio, color: color, k: 1, t0: t, alto: dur }], true, 7);
       escena.add(m); laminasEvento.push({ malla: m, fin: t + dur + 0.05 });
@@ -4656,15 +4680,25 @@
     }
     // Calca de impacto en el plano de la superficie que se desvanece en 6 s: n es la normal de la superficie tocada (hacia
     // el tirador), así que la mancha queda pegada a la columna, al enemigo o al suelo. Hay como mucho CALCAS_MAX vivas.
+    // Ronda 0 (sensación): la base de la calca es ortonormal y su normal eu × ev es n en cualquier dirección. Antes eu y ev
+    // eran horizontales o (|n.y| > 0,5) el suelo, así que una normal inclinada quedaba mal orientada.
     function calca(p, n, radio, color) {
-      const t = ahoraSector(), suelo = Math.abs(n.y) > 0.5;
-      const m = mallaLaminas([{ tipo: "calca", p: [p.x, p.y, p.z], eu: suelo ? [1, 0, 0] : [-n.z, 0, n.x], ev: suelo ? [0, 0, 1] : [0, 1, 0],
+      const t = ahoraSector(), eu = new THREE.Vector3(), ev = new THREE.Vector3();
+      baseTangente(n, eu, ev);
+      const m = mallaLaminas([{ tipo: "calca", p: [p.x, p.y, p.z], eu: [eu.x, eu.y, eu.z], ev: [ev.x, ev.y, ev.z],
         w: radio, h: radio, color: color, k: 1, t0: t, alto: 6 }], true, 7);
       escena.add(m);
       const entrada = { malla: m, fin: t + 6.05 };
       laminasEvento.push(entrada); calcasVivas.push(entrada);
       if (calcasVivas.length > CALCAS_MAX) calcasVivas.shift().fin = -Infinity;   // la poda de abajo la retira
       podarLaminas(t);
+    }
+    // Base ortonormal (eu, ev) del plano tangente a la normal unitaria n: eu × ev = n. Referencia vertical salvo que n sea
+    // casi vertical (entonces, el eje x).
+    function baseTangente(n, eu, ev) {
+      const ref = Math.abs(n.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+      eu.crossVectors(ref, n).normalize();
+      ev.crossVectors(n, eu);
     }
     // Casquillo: sale por la derecha del arma, rebota en el suelo y cae.
     function casquillo(origen, dir, az) {
@@ -4798,6 +4832,8 @@
     function actualizar(camara, extra) {
       const t = ahoraSector();
       U.uT.value = t;
+      U.uReducir.value = reducirFx() ? 1 : 0;   // ronda 1 (legibilidad): la preferencia puede cambiar durante la partida
+      subirPool(poolSuma, t); subirPool(poolHumo, t);   // ronda 0 (rendimiento): subidas y tope de instancias del fotograma
       if (extra.niebla) { U.uNiebla.value.set(extra.niebla.near, extra.niebla.far); U.uNieblaCol.value.copy(extra.niebla.color); }
       U.uCerca.value = camara.near; U.uLejos.value = camara.far;
       // Los ≤ 8 haces más cercanos a la cámara encienden el polvo.
@@ -5254,9 +5290,14 @@
     let aditivoSector = null;     // FOTO: clon de mats.aditivo con el factor de ADITIVO_FOTO del sector montado
     let clavePintada = null, ultimoPintado = -Infinity;   // pintado bajo demanda en prueba (§3.6)
     let vallaPintado = null;                               // valla (fenceSync) del último pintado en prueba
-    const reducirMovimiento = (function () {
+    let reducirMovimiento = (function () {
       try { return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (err) { return false; }
     })();
+    // Ronda 1 (legibilidad): si el usuario cambia la preferencia durante la partida, se aplica al momento (sin recargar).
+    try {
+      const preferencia = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
+      if (preferencia && preferencia.addEventListener) preferencia.addEventListener("change", function (e) { reducirMovimiento = !!e.matches; });
+    } catch (err) { /* sin matchMedia: queda el valor inicial */ }
     // Calidad automática (D4, ventanaCalidad): acumulador de la ventana en curso; el siguiente intervalo se descarta
     // (arranque, pausa, pestaña, sector o bajada); bajarYa: bajada en caliente pedida para el siguiente fotograma.
     const ventana = { ms: [], t0: null, lentas: 0 };
@@ -6024,7 +6065,7 @@
       // estado de luces, y con él la clave de programa de sus materiales, es el mismo que en la pasada principal.
       if (foto) {
         try {
-          fx = crearFx(renderer, { reducir: reducirMovimiento, ctx: ctxFx });
+          fx = crearFx(renderer, { reducir: function () { return reducirMovimiento; }, ctx: ctxFx });
           if (nivelEscalon >= 1) fx.escalon(1);
           [luzHemi, luzSol, luzRelleno].forEach(function (l) { l.layers.enable(2); });
         } catch (err) { liberarFx(); }   // ronda 2 (b7): si falla escalon o lo de después, libera fx. Ronda 3 (b9): si falla
@@ -6752,7 +6793,10 @@
       // Las esferas de aviso grandes (telégrafo 3,5 m, victoria 9 m) siguen translúcidas a 0,4 y sin permiso de bloom;
       // las pequeñas, a ×2.
       const fuego = !!foto && radio > 1 && radio < 3;
-      if (foto) { if (fuego) { mat.color.copy(colorArte(FUEGO_FOTO[color] || color)); op0 = color === 0x6ff2ff ? 0.8 : 0.7; } else if (radio > 1) op0 = 0.4; else { mat.color.multiplyScalar(2); op0 = 0.6; } }
+      // Ronda 1 (legibilidad): la muerte de un enemigo cerca de la cámara (1,4 m) tapaba el suelo y el botiquín con un
+      // naranja casi opaco. El fuego naranja baja a 0,45 y se atenúa más de cerca (m0 0,35); el cian del plasma no cambia.
+      const naranja = fuego && color !== 0x6ff2ff;
+      if (foto) { if (fuego) { mat.color.copy(colorArte(FUEGO_FOTO[color] || color)); op0 = naranja ? 0.45 : 0.8; } else if (radio > 1) op0 = 0.4; else { mat.color.multiplyScalar(2); op0 = 0.6; } }
       const sinBloom = !!foto && radio >= 3;
       mat.blending = sinBloom || fuego ? THREE.CustomBlending : THREE.NormalBlending;
       if (sinBloom || fuego) {
@@ -6767,7 +6811,8 @@
       malla.position.copy(punto);
       malla.scale.setScalar(radio);
       escenario.add(malla);
-      efectos.push({ obj: malla, t: dur, dur: dur, radio: radio, mat: mat, op0: op0, fuego: fuego });
+      // m0: mínimo factor de atenuación cerca de la cámara (el fuego naranja, el que tapaba, se atenúa más).
+      efectos.push({ obj: malla, t: dur, dur: dur, radio: radio, mat: mat, op0: op0, fuego: fuego, m0: fuego && naranja ? 0.35 : (fuego ? 0.6 : 0.25) });
     }
 
     // FOTO (ronda 1, A1; §2.7): cuanto más cerca está la cámara de la superficie de una esfera, menos opaca (factor de
@@ -6776,8 +6821,8 @@
       for (const f of efectos) {
         if (!f.mat || f.hecho) continue;
         const d = camara.position.distanceTo(f.obj.position) - f.obj.scale.x;
-        // El fuego (sin HDR) no puede blanquear: se atenúa menos de cerca (ronda 2, M1).
-        const m0 = f.fuego ? 0.6 : 0.25, cerca = d <= 0 ? m0 : m0 + (1 - m0) * suave(0.8, 2.5, d);
+        // El fuego (sin HDR) no puede blanquear: se atenúa menos de cerca (ronda 2, M1; ronda 1: el naranja, m0 0,35).
+        const m0 = f.m0, cerca = d <= 0 ? m0 : m0 + (1 - m0) * suave(0.8, 2.5, d);
         f.mat.opacity = f.op0 * (Math.max(0, f.t) / f.dur) * cerca;
       }
     }
@@ -7700,13 +7745,26 @@
     // Chispas, humo y calca en la superficie que toca el rayo (ronda 2): la normal es la real de esa superficie, hacia el
     // tirador. Enemigo: desde su centro. Columna: horizontal, hacia fuera. Suelo: hacia arriba (solo con el rifle, y si el
     // rayo baja a él dentro del alcance). Nada de esto cambia el daño ni el punto final del rayo.
+    // Ronda 0 (sensación): sin enemigo ni columna, el impacto va a la superficie más cercana entre el suelo y el muro del
+    // pasillo (x = ±MEDIO_PASILLO). En la arena no hay muro recto: solo el suelo. Solo visual.
+    // Ronda 1 (código): el muro llega hasta ALTURA_MURO_FX (S2, S3); en S1 solo hasta el arranque de la bóveda
+    // (ALTURA_BOVEDA_FX), porque por encima la bóveda se mete hacia el centro y la marca quedaría en el aire.
+    // Escala < 1 (perdigones de la escopeta): sin marca de superficie, igual que el suelo; es intencionado.
     function marcarImpactoRayo(origen, dir, alcance, m, tc, punto, escala) {
       if (m) { fx.impacto(punto, punto.clone().sub(m.parte.centro), escala); return; }
       if (tc !== Infinity) { fx.impacto(punto, normalColumnaEn(punto), escala); return; }
-      if (escala >= 1 && dir.y < -0.02) {
+      if (escala < 1) return;
+      const alturaMuro = def.id === "S1" ? ALTURA_BOVEDA_FX : ALTURA_MURO_FX;
+      let mejor = null;
+      if (dir.y < -0.02) {
         const tf = -origen.y / dir.y;
-        if (tf > 0 && tf <= alcance) fx.impacto(origen.clone().addScaledVector(dir, tf), new THREE.Vector3(0, 1, 0), escala);
+        if (tf > 0 && tf <= alcance) mejor = { t: tf, n: new THREE.Vector3(0, 1, 0) };
       }
+      if (!arena && Math.abs(dir.x) > 1e-6) {
+        const tw = ((dir.x > 0 ? MEDIO_PASILLO : -MEDIO_PASILLO) - origen.x) / dir.x, yw = origen.y + dir.y * tw;
+        if (tw > 0 && tw <= alcance && yw >= 0 && yw <= alturaMuro && (!mejor || tw < mejor.t)) mejor = { t: tw, n: new THREE.Vector3(dir.x > 0 ? -1 : 1, 0, 0) };
+      }
+      if (mejor) fx.impacto(origen.clone().addScaledVector(dir, mejor.t), mejor.n, escala);
     }
     // Normal horizontal de la columna para la que para balas más cercana a p (el rayo acaba en su círculo).
     function normalColumnaEn(p) {
