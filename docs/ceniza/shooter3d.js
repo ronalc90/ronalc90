@@ -424,7 +424,8 @@
     ".ceniza3d-golpe{left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;box-sizing:border-box;border:2px solid rgba(255,255,255,.92);transform:rotate(45deg);box-shadow:0 0 0 1px rgba(0,0,0,.6)}",
     ".ceniza3d-dano{top:0;right:0;bottom:0;left:0;box-shadow:inset 0 0 90px 30px rgba(190,30,20,.85)}",
     ".ceniza3d-cono{left:50%;top:50%;width:150px;height:150px;margin:-75px 0 0 -75px;box-sizing:border-box;border:1px dashed rgba(255,235,200,.85);border-radius:50%}",
-    ".ceniza3d-pulso{left:0;right:0;top:30%;padding:6px 10px;text-align:center;font-size:15px;font-weight:700;color:#ffd0c8;background:rgba(0,0,0,.55);text-shadow:0 0 3px #000}",
+    // Abajo y centrado (encima del anillo del suelo): no tapa al Coloso, ni sus cuernos ni la visera.
+    ".ceniza3d-pulso{left:50%;bottom:24%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);box-sizing:border-box;padding:6px 10px;text-align:center;font-size:15px;font-weight:700;color:#ffd0c8;background:rgba(0,0,0,.55);text-shadow:0 0 3px #000}",
   ].join("\n");
 
   // ================================================================ ARTE
@@ -4119,6 +4120,10 @@
     "  } else if (tipo == 10) {",   // tanda 3: calca de impacto (mancha de hollín) que se desvanece en L2.y s
     "    float e = clamp((t - vL2.w) / max(vL2.y, 0.1), 0.0, 1.0); if (e >= 1.0) discard;",
     "    a = exp(-r * r * 4.5) * (1.0 - smoothstep(0.6, 1.0, r)) * (0.75 + 0.5 * ruido2(vUv * 3.0 + vec2(vL2.w))) * (1.0 - e * e) * 0.85;",
+    "  } else if (tipo == 11) {",   // tanda 3 (ronda 2): contorno fijo del círculo de peligro del pulso (r = 1 ↔ 3,5 m), con guiones
+    "    float e = (t - vL2.w) / max(vL2.y, 0.1); if (e < 0.0 || e > 1.0) discard;",   // sin movimiento: solo se enciende y se apaga
+    "    float guion = step(0.3, fract(atan(vUv.y, vUv.x) * 0.15915494 * 14.0));",
+    "    a = exp(-pow((r - 1.0) / 0.028, 2.0)) * guion * smoothstep(0.0, 0.1, e * max(vL2.y, 0.1)) * (1.0 - smoothstep(0.96, 1.0, e));",
     "  }",
     // Ronda 2 (ALTO 1, D7): claros de las balas enemigas en las cortinas y las láminas rasantes, como el post con el
     // aire y los rayos: entero hasta r0 (1,1 × el radio de la bala visto, entre 26 y 48 px, que cubre el anillo de
@@ -4374,7 +4379,7 @@
     // Láminas: cuadro con centro p, ejes (eu, ev) y semiejes (w, h); tipo, k y modulación por vértice.
     // Tanda 3 (combate): onda (anillo de choque o aviso de pulso en el suelo, dura L2.y s) y calca (mancha de impacto que
     // se desvanece en L2.y s). Premultiplicadas: nunca tocan el alfa de destino (la máscara de rayos no las ve).
-    const TIPO_LAMINA = { gauss: 0, gobo: 1, camino: 2, cortina: 3, rasante: 4, umbral: 5, grietas: 6, soldadura: 7, anillo: 8, onda: 9, calca: 10 };
+    const TIPO_LAMINA = { gauss: 0, gobo: 1, camino: 2, cortina: 3, rasante: 4, umbral: 5, grietas: 6, soldadura: 7, anillo: 8, onda: 9, calca: 10, contorno: 11 };
     function geoLaminas(lista) {
       const P = [], UV = [], C = [], L1 = [], L2 = [], B = [], I = [];
       const c0 = v3(), eu = v3(), ev = v3(), q = v3();
@@ -4609,8 +4614,10 @@
     // simulación) y láminas con vida. Su azar sale de un generador por evento (hash32 del tiempo y de la serie), nunca de
     // rng() ni del reloj de pared. Mezclas que conservan el alfa de destino (la máscara de rayos no los ve) y colores
     // lineales ≤ 0,85 (ningún efecto de combate da bloom, tampoco junto a las recompensas).
+    // Con movimiento reducido el combate nuevo no se expande: sin ondas, sin crecimiento y con las partículas casi quietas.
+    // Calidad baja no tiene motor FX (crearFx va con FOTO, o sea calidad alta): allí solo hay marcas del DOM y sonido.
     let serieCombate = 0, calcasVivas = [];
-    const densidadCombate = opc && opc.baja ? 0.5 : 1;   // calidad baja: la mitad de partículas de combate (mismo azar por evento)
+    const reducirFx = !!(opc && opc.reducir);
     const CALCAS_MAX = 24;
     function azarCombate(t, clase) {
       serieCombate = (serieCombate + 1) >>> 0;
@@ -4618,11 +4625,11 @@
     }
     // Partícula de evento. o: { tipo, tam, crece, g, arr, tau, espera, banderas, alfa, c, humo }.
     function parte(p, v, vida, t, az, o) {
-      if (densidadCombate < 1 && az() >= densidadCombate) return;
-      const tam = o.tam;
+      const tam = o.tam, k = reducirFx ? 0.2 : 1;
       emitir(o.humo ? poolHumo : poolSuma, {
-        aP: [p.x, p.y, p.z, t + (o.espera || 0)], aV: [v.x, v.y, v.z, vida], aW: [0, 0, 0, 0],
-        aF: [o.g || 0, o.arr || 0, 0, az() * 900], aS: [tam, tam * (o.crece === undefined ? 1 : o.crece), o.tipo, FX_MODO.evento],
+        aP: [p.x, p.y, p.z, t + (o.espera || 0)], aV: [v.x * k, v.y * k, v.z * k, vida], aW: [0, 0, 0, 0],
+        aF: [reducirFx ? 0 : (o.g || 0), reducirFx ? 0 : (o.arr || 0), 0, az() * 900],
+        aS: [tam, tam * (o.crece === undefined || reducirFx ? 1 : o.crece), o.tipo, FX_MODO.evento],
         aC: [o.c.r, o.c.g, o.c.b, o.alfa === undefined ? 1 : o.alfa], aX: [0, 0, 0, o.tau || 0], aY: [0, 0, 0, o.banderas || 0],
       });
     }
@@ -4631,6 +4638,7 @@
     }
     // Onda de choque o aviso en el suelo: anillo que se abre en dur s (lámina «onda», premultiplicada).
     function onda(p, radio, dur, color) {
+      if (reducirFx) return;   // la onda es movimiento: con movimiento reducido no se abre
       const t = ahoraSector();
       const m = mallaLaminas([{ tipo: "onda", p: [p.x, 0.05, p.z], eu: [1, 0, 0], ev: [0, 0, 1], w: radio, h: radio, color: color, k: 1, t0: t, alto: dur }], true, 7);
       escena.add(m); laminasEvento.push({ malla: m, fin: t + dur + 0.05 });
@@ -4682,7 +4690,9 @@
       }
       parte(p, n.clone().multiplyScalar(0.6), 1.0 + 0.6 * az(), t, az, { humo: true, tipo: FX_TIPO.humo, tam: 0.16 + 0.08 * az(), crece: 4, arr: 1.2, c: lin(0x9a948c, 0.8), alfa: 0.22 });
       luzPost(p, 0.5 * k + 0.2, 0xffc27a, 0.06, t, az);
-      if (k >= 0.4) calca(punto, n, 0.2 + 0.1 * az(), 0x2a2724);
+      // Calca solo de los disparos de una bala (rifle): cada perdigón de la escopeta (k 0,5) crearía una malla
+      // nueva. Va desde el punto desplazado, como las chispas, para no pelearse con el suelo o la pared.
+      if (k >= 1) calca(p, n, 0.2 + 0.1 * az(), 0x2a2724);
     }
     // Explosión (plasma o pulso del Coloso): onda de choque, destello, esquirlas y humo. color: hex sRGB oscuro (no da bloom).
     function explosion(punto, radio, color) {
@@ -4717,8 +4727,15 @@
       const t = ahoraSector(), az = azarCombate(t, 6);
       parte(pos, vel.clone().multiplyScalar(-0.04), 0.16, t, az, { tipo: FX_TIPO.disco, tam: 0.22, crece: 0.5, c: lin(0xff5fb0, 0.45), alfa: 0.9 });
     }
-    // Aviso de pulso: anillo que se cierra hacia el radio del pulso durante el aviso (dur s).
-    function telegrafo(x, z, dur) { onda(new THREE.Vector3(x, 0, z), 3.5, dur, 0xb8382c); }
+    // Aviso de pulso (dur s): el círculo de peligro (3,5 m) queda fijo durante todo el aviso, con guiones, para leer el
+    // borde desde el primer instante (la forma no depende del color). Encima, un anillo se abre hacia ese radio (con
+    // movimiento reducido, onda no hace nada y queda solo el contorno).
+    function telegrafo(x, z, dur) {
+      const t = ahoraSector();
+      const m = mallaLaminas([{ tipo: "contorno", p: [x, 0.06, z], eu: [1, 0, 0], ev: [0, 0, 1], w: 3.5, h: 3.5, color: 0xb8382c, k: 1, t0: t, alto: dur }], true, 7);
+      escena.add(m); laminasEvento.push({ malla: m, fin: t + dur + 0.05 });
+      onda(new THREE.Vector3(x, 0, z), 3.5, dur, 0xb8382c);
+    }
     // Recogida: destellos suaves que suben, con el color de la recompensa a 0,6 (sin bloom).
     function recogida(punto, tipo) {
       const t = ahoraSector(), az = azarCombate(t, 7), c = tipo === "botiquin" ? 0x9fe7b0 : 0xffd98a;
@@ -4819,6 +4836,7 @@
       }
       // Los clones de las puertas se animan en animarClones (antes de foto.pintar; ronda 4, M1).
       laminasEvento = laminasEvento.filter(function (l) { if (t > l.fin) { quitar(l.malla); l.malla.geometry.dispose(); return false; } return true; });
+      calcasVivas = calcasVivas.filter(function (c) { return t <= c.fin; });   // las caducadas no se retienen aquí
       // Ronda 3 (ALTO 1): el volumen de la ventana sabe qué puertas del pasillo están cerradas. Al cerrarse, la luz de su
       // lado se apaga en 0,35 s hasta una fuga del 20 %; al abrirse vuelve en 0,8 s (la luz entra por el ojo). Función
       // del tiempo desde el cambio: la misma partida da la misma imagen.
@@ -4846,6 +4864,7 @@
       perderContexto: function () {
         clones.forEach(soltarClon); clones = [];
         laminasEvento = laminasEvento.filter(function (l) { if (l.fin === Infinity) return true; quitar(l.malla); l.malla.geometry.dispose(); return false; });
+        calcasVivas = [];   // todas las calcas son pasajeras: se han retirado arriba
       },
       // Ronda 1 (M8): en el escalón 1 de la calidad automática, la mitad de las partículas de ambiente de cada clase (los
       // halos siempre), sin reconstruir búferes.
@@ -5108,8 +5127,9 @@
 
   // Estado del sonido y de las marcas de combate (tanda 3). Van fuera de start() para que sus funciones y start() los vean
   // desde el principio; sonido.activo lo fija start() según opciones.sonido.
-  const sonido = { ctx: null, master: null, ruido: null, fallo: false, activo: true };
-  const marcas = { golpe: 0, dano: 0, cono: 0, el: null };
+  const sonido = { ctx: null, master: null, ruido: null, fallo: false, activo: true, cuota: 0 };
+  const SONIDOS_POR_PASO = 8;   // tope de sonidos por paso de juego (una ráfaga de perdigones o varias muertes no crean decenas de nodos)
+  const marcas = { golpe: 0, dano: 0, cono: 0, el: null, alto: 0, pulso: false };
 
   function start(opciones) {
     if (!opciones || typeof opciones !== "object") throw new TypeError("Ceniza3D.start necesita un objeto de opciones");
@@ -5667,6 +5687,7 @@
       camara.aspect = w / h;
       camara.fov = fovVertical(camara.aspect);
       camara.updateProjectionMatrix();
+      marcas.alto = h; aplicarCono();   // el cono de la escopeta sigue al FOV y a la altura de la vista
       if (renderer) {
         renderer.setSize(w, h, false);
         if (foto) foto.tamano(w, h, renderer.getPixelRatio());
@@ -5985,7 +6006,7 @@
       // estado de luces, y con él la clave de programa de sus materiales, es el mismo que en la pasada principal.
       if (foto) {
         try {
-          fx = crearFx(renderer, { reducir: reducirMovimiento, ctx: ctxFx, baja: calidad === "baja" });
+          fx = crearFx(renderer, { reducir: reducirMovimiento, ctx: ctxFx });
           if (nivelEscalon >= 1) fx.escalon(1);
           [luzHemi, luzSol, luzRelleno].forEach(function (l) { l.layers.enable(2); });
         } catch (err) { liberarFx(); }   // ronda 2 (b7): si falla escalon o lo de después, libera fx. Ronda 3 (b9): si falla
@@ -6580,6 +6601,8 @@
     function sonidoListo() {
       if (!sonido.ctx || !sonido.activo || pausado || terminado || destruido) return null;
       if (typeof document !== "undefined" && document.hidden) return null;
+      if (sonido.cuota >= SONIDOS_POR_PASO) return null;   // el resto de sonidos del paso se calla
+      sonido.cuota += 1;
       return sonido.ctx.state === "running" ? sonido.ctx : null;
     }
     // Un tono con caída de frecuencia y de volumen (t0: retraso en s).
@@ -6631,22 +6654,37 @@
     function marcaImpacto(tipoEnemigo) { marcas.golpe = tipoEnemigo === "coloso" ? 0.3 : 0.16; sonidoImpacto(tipoEnemigo); }
     function marcaDano() { marcas.dano = 0.4; sonidoDano(); }
     function marcaDisparo(arma) { if (arma === "escopeta") marcas.cono = 0.25; sonidoDisparo(arma); }
+    const PULSO_TEXTO = "¡Pulso del Coloso! Sal del círculo";
     function construirMarcas() {
       const capa = crearEl("div", "ceniza3d-marcas", hud);
       marcas.el = {
         golpe: crearEl("div", "ceniza3d-marca ceniza3d-golpe", capa), dano: crearEl("div", "ceniza3d-marca ceniza3d-dano", capa),
         cono: crearEl("div", "ceniza3d-marca ceniza3d-cono", capa), pulso: crearEl("div", "ceniza3d-marca ceniza3d-pulso", capa),
       };
-      marcas.el.pulso.textContent = "¡Pulso del Coloso! Sal del círculo";
+      // Región en vivo como el objetivo y los mensajes del HUD: el texto entra al empezar el aviso y sale al acabar.
+      marcas.el.pulso.setAttribute("role", "status"); marcas.el.pulso.setAttribute("aria-live", "polite");
+      aplicarCono();
+    }
+    // Cono de la escopeta: su radio es el del esparcimiento real (dispersar, en radianes) proyectado con el FOV y la
+    // altura de la vista de ahora (el FOV vertical cambia con la proporción de la pantalla). Mínimo 10 px para verlo.
+    function aplicarCono() {
+      const el = marcas.el;
+      if (!el || !camara || !(marcas.alto > 0)) return;
+      const r = Math.max(10, (marcas.alto / 2) / Math.tan(camara.fov * Math.PI / 360) * Math.tan(ARMAS.escopeta.dispersion));
+      el.cono.style.width = el.cono.style.height = (2 * r).toFixed(1) + "px";
+      el.cono.style.margin = "-" + r.toFixed(1) + "px 0 0 -" + r.toFixed(1) + "px";
     }
     function actualizarMarcas(dt) {
+      sonido.cuota = 0;   // el tope de sonidos cuenta por paso de juego
       marcas.golpe = Math.max(0, marcas.golpe - dt); marcas.dano = Math.max(0, marcas.dano - dt); marcas.cono = Math.max(0, marcas.cono - dt);
       const el = marcas.el;
       if (!el) return;
       el.golpe.style.opacity = String(Math.min(1, marcas.golpe / 0.16));
       el.dano.style.opacity = String(Math.min(1, marcas.dano / 0.4));
       el.cono.style.opacity = String(Math.min(1, marcas.cono / 0.25));
-      el.pulso.style.opacity = telegrafos.length > 0 ? "1" : "0";
+      const pulso = telegrafos.length > 0;
+      if (pulso !== marcas.pulso) { marcas.pulso = pulso; el.pulso.textContent = pulso ? PULSO_TEXTO : ""; }   // el cambio de texto es lo que se anuncia
+      el.pulso.style.opacity = pulso ? "1" : "0";
     }
 
     // ---------------------------------------------------------------- efectos y proyectiles
