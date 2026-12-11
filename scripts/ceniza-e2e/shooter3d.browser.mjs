@@ -78,6 +78,26 @@ function escribirPagina(dir) {
 </body>
 </html>
 `);
+  // Ronda 4: la misma página con el muestreo de cuerpos FOTO (prueba 18) instalado antes de que arranque el juego. Si se
+  // instala después, en SwiftShader la calidad automática ya ha bajado a «baja» (la primera ventana de 4 s es muy lenta)
+  // y la prueba no ve cuerpos con el material de FOTO antes de la bajada.
+  const muestreo = `<script>
+  window.__maxFoto = 0; window.__esc = null; window.__tam = 0; window.__rt = null; window.__nLienzo = 0;
+  THREE.Object3D.prototype.onBeforeRender = function (r, e) {
+    if (!e || !e.isScene) return;
+    if (e !== window.__esc) { let n = 0; e.traverse(function () { n++; }); if (n > window.__tam) { window.__esc = e; window.__tam = n; } }
+    if (e === window.__esc && r.getRenderTarget()) window.__rt = performance.now();
+    if (e === window.__esc && !r.getRenderTarget()) window.__nLienzo = (window.__nLienzo || 0) + 1;
+  };
+  window.__cuenta = function () { let foto = 0, cuerpos = 0; if (!window.__esc) return null;
+    window.__esc.traverseVisible(function (o) { if (!o.isMesh) return; const m = o.material;
+      if (m && (m.isMeshStandardMaterial || m.isMeshLambertMaterial)) cuerpos++;
+      if (m && typeof m.customProgramCacheKey === "function" && m.customProgramCacheKey() === "cuerpoFoto") foto++; });
+    return { foto: foto, cuerpos: cuerpos }; };
+  setInterval(function () { const c = window.__cuenta && window.__cuenta(); if (c && c.foto > window.__maxFoto) window.__maxFoto = c.foto; }, 100);
+</script>`;
+  const ancla = `<script src="${pathToFileURL(JUEGO_JS).href}"></script>`;
+  fs.writeFileSync(path.join(dir, "juego-muestreo.html"), fs.readFileSync(ruta, "utf8").replace(ancla, muestreo + "\n" + ancla));
   return ruta;
 }
 
@@ -704,6 +724,14 @@ async function diagnosticoColoso(navegador, rutaPagina, errores) {
 
 // 17) Pérdida y recuperación del contexto WebGL con un pintado de FOTO aún en la GPU (valla pendiente), en alta, en
 // prueba y fuera de prueba: la partida debe volver a pintar (la valla del contexto perdido no bloquea nada).
+// Fuera de prueba: la primera valla que cree FOTO pierde el contexto. Se arma desde el inicio de la página (no tras el clic):
+// en SwiftShader la calidad automática suelta FOTO poco después de arrancar y, armado después, no quedaba nada que perder.
+const INSTR_VALLA_INICIAL = `(() => { window.__conValla = 0; const oG = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (t, a) { const c = oG.call(this, t, a);
+    if (c && /webgl/.test(t) && !c.__v && this.classList && this.classList.contains("ceniza3d-canvas")) { c.__v = 1;
+      window.__ctx = c; window.__ext = c.getExtension("WEBGL_lose_context");
+      const o = c.fenceSync; c.fenceSync = function () { const f = o.apply(this, arguments); c.fenceSync = o; window.__conValla = 1; window.__ext.loseContext(); return f; }; }
+    return c; }; })();`;
 const INSTR_CONTEXTO = `(() => { window.__d = 0; window.__ctx = null;
   const oG = HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.getContext = function (t, a) { const c = oG.call(this, t, a);
@@ -734,15 +762,17 @@ async function comprobarPerdidaContexto(navegador, rutaPagina, errores) {
       pagina.on("pageerror", (e) => errores.push("error de página: " + e.message));
       pagina.on("request", (r) => peticiones.push(r.url()));
       await pagina.route(/^https?:\/\//, (r) => { externas.push(r.request().url()); r.abort(); });
-      await pagina.addInitScript(INSTR_CONTEXTO);
+      await pagina.addInitScript(prueba ? INSTR_CONTEXTO : INSTR_CONTEXTO + INSTR_VALLA_INICIAL);
       await pagina.goto(pathToFileURL(rutaPagina).href + "?" + (prueba ? "prueba=1&" : "") + "sector=S1&semilla=7&calidad=alta");
       await pagina.locator(".ceniza3d-boton").first().click();
       if (prueba) {
         await pagina.evaluate(() => globalThis.__juego.step(6));
         await pagina.waitForFunction(() => { const cv = document.querySelector(".ceniza3d-canvas"); return cv.dataset.pintado && cv.dataset.pintado.split("|")[0] === globalThis.__juego.estado().tiempo.toFixed(5); }, null, { timeout: 30000 });
-      } else await pagina.waitForTimeout(600);
-      // Se pierde el contexto justo después de crear la valla de un pintado (queda pendiente).
-      await pagina.evaluate(() => {
+      }
+      // Se pierde el contexto justo después de crear la valla de un pintado (queda pendiente). Fuera de prueba se arma al
+      // instante: en SwiftShader la calidad automática baja a «baja» (y suelta FOTO) a ~1 s del arranque, así que esperar
+      // 600 ms dejaba la prueba sin FOTO que perder (ronda 4).
+      if (prueba) await pagina.evaluate(() => {
         const c = window.__ctx; window.__ext = c.getExtension("WEBGL_lose_context"); window.__conValla = 0;
         const o = c.fenceSync; c.fenceSync = function () { const f = o.apply(this, arguments); c.fenceSync = o; window.__ext.loseContext(); window.__conValla = 1; return f; };
       });
@@ -832,31 +862,9 @@ async function comprobarBajadaCuerpos(navegador, rutaPagina, errores) {
       pagina.on("pageerror", (e) => errores.push("error de página: " + e.message));
       pagina.on("request", (r) => peticiones.push(r.url()));
       await pagina.route(/^https?:\/\//, (r) => { externas.push(r.request().url()); r.abort(); });
-      await pagina.goto(pathToFileURL(rutaPagina).href + "?sector=" + sector + "&semilla=7&calidad=alta");
+      await pagina.goto(pathToFileURL(path.join(path.dirname(rutaPagina), "juego-muestreo.html")).href + "?sector=" + sector + "&semilla=7&calidad=alta");
       await pagina.waitForFunction(() => globalThis.__juego && globalThis.THREE, null, { timeout: 60000 });
-      // Solo lectura: se apunta la escena más grande que se pinta (la del juego; las del post son un triángulo) desde el
-      // onBeforeRender de los objetos (three r160 define render() y setRenderTarget() en la instancia, no en el prototipo).
-      // FOTO pinta la escena del juego en un render target; la ruta directa, en el lienzo: la bajada se ve cuando deja de
-      // haber pintados de la escena con un render target enlazado.
-      await pagina.evaluate(() => {
-        const tam = (e) => { let n = 0; e.traverse(() => n++); return n; };
-        window.__rt = null; window.__esc = null; window.__tam = 0;
-        THREE.Object3D.prototype.onBeforeRender = function (r, e) {
-          if (!e || !e.isScene) return;
-          if (e !== window.__esc) { const n = tam(e); if (n > window.__tam) { window.__esc = e; window.__tam = n; } }
-          if (e === window.__esc && r.getRenderTarget()) window.__rt = performance.now();
-          // Decisión de la tanda 1 (A3 del juicio r5): la bajada se detecta por su efecto, pasadas de la escena del
-          // juego al lienzo (ruta directa), no por un hueco de 3 s sin render target (un pintado lento de FOTO lo daba).
-          if (e === window.__esc && !r.getRenderTarget()) window.__nLienzo = (window.__nLienzo || 0) + 1;
-        };
-        window.__maxFoto = 0;
-        setInterval(() => { const c = window.__cuenta && window.__cuenta(); if (c && c.foto > window.__maxFoto) window.__maxFoto = c.foto; }, 100);
-        window.__cuenta = () => { let foto = 0, cuerpos = 0; if (!window.__esc) return null;
-          window.__esc.traverseVisible((o) => { if (!o.isMesh) return; const m = o.material;
-            if (m && (m.isMeshStandardMaterial || m.isMeshLambertMaterial)) cuerpos++;
-            if (m && typeof m.customProgramCacheKey === "function" && m.customProgramCacheKey() === "cuerpoFoto") foto++; });
-          return { foto, cuerpos }; };
-      });
+      // El muestreo de cuerpos FOTO ya está instalado en la página (juego-muestreo.html, ver escribirPagina).
       await pagina.locator(".ceniza3d-boton").first().click();
       // En S3 se anda hasta que sale la oleada (enemigos vivos con el cuerpo de FOTO); en la arena basta el Coloso.
       await pagina.keyboard.down("KeyW");
@@ -946,7 +954,7 @@ async function main() {
       info("Diagnóstico del Coloso no disponible: " + err.message);
     }
     // 6) CA-14: ninguna petición a otros orígenes.
-    const permitidas = new Set([path.resolve(ruta), THREE_JS, JUEGO_JS]);
+    const permitidas = new Set([path.resolve(ruta), path.resolve(path.join(path.dirname(ruta), "juego-muestreo.html")), THREE_JS, JUEGO_JS]);
     const ajenas = peticiones.filter((u) => {
       if (!u.startsWith("file://")) return true;
       try {

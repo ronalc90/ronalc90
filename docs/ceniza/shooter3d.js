@@ -4866,7 +4866,7 @@
 
     return {
       escena: escena,
-      montar: montar, vaciar: vaciar, puerta: puerta, paso: paso, actualizar: actualizar, animarClones: animarClones,
+      montar: montar, vaciar: vaciar, puerta: puerta, paso: paso, actualizar: actualizar, animarClones: animarClones, podar: function () { podarLaminas(ahoraSector()); },
       // Tanda 3 (combate): solo escriben en los pools de evento y en láminas; nunca cambian la lógica.
       disparo: disparo, trazo: trazo, impacto: impacto, explosion: explosion, muerte: muerte, bala: bala,
       telegrafo: telegrafo, recogida: recogida, llegada: llegada,
@@ -5147,6 +5147,7 @@
     const sonido = { ctx: null, master: null, ruido: null, fallo: false, activo: true, cuota: 0 };
     const marcas = { golpe: 0, dano: 0, danoEspera: 0, cono: 0, el: null, alto: 0, pulso: false };
     sonido.activo = opciones.sonido !== false;   // tanda 3: false apaga el sonido (por defecto suena tras un gesto)
+    const sonidoFijado = opciones.sonido === false;   // ronda 4: con false la página manda; ni la tecla M ni el botón lo reactivan
     const contenedor = opciones.contenedor;
     if (!contenedor || typeof contenedor.appendChild !== "function") throw new TypeError("Falta opciones.contenedor (un elemento del DOM)");
     if (typeof THREE === "undefined") throw new Error("Falta three.js: carga vendor/three.min.js antes de shooter3d.js");
@@ -6669,12 +6670,15 @@
     // Silencio del jugador (ronda 2): tecla M o botón del menú de pausa. Al silenciar se suspende el contexto; al volver a
     // oír, el gesto (la propia tecla o el clic) lo reanuda o lo crea. No se guarda entre partidas: lo manda opciones.sonido.
     function alternarSonido() {
+      if (sonidoFijado) return;   // ronda 4: opciones.sonido en false manda sobre la tecla M y el botón
       sonido.activo = !sonido.activo;
       if (sonido.activo) sonidoDesbloquear(); else sonidoSuspender(true);
       actualizarBotonSonido();
     }
     function actualizarBotonSonido() {
-      if (hud && hud.botonSonido) hud.botonSonido.textContent = "Sonido: " + (sonido.activo ? "activado (M)" : "silenciado (M)");
+      if (!hud || !hud.botonSonido) return;
+      if (sonidoFijado) { hud.botonSonido.textContent = "Sonido: desactivado por la página"; hud.botonSonido.disabled = true; return; }
+      hud.botonSonido.textContent = "Sonido: " + (sonido.activo ? "activado (M)" : "silenciado (M)");
     }
 
     // Marcas en el DOM (tanda 3): aspa al acertar, borde rojo al recibir daño, aviso de pulso mientras hay uno en el aire
@@ -6682,12 +6686,13 @@
     function marcaImpacto(tipoEnemigo) { marcas.golpe = tipoEnemigo === "coloso" ? 0.3 : 0.16; sonidoImpacto(tipoEnemigo); }
     // Borde de daño (ronda 2): sube en 0,12 s y baja en 0,4 s, sin saltos. Un golpe que llega mientras el destello sigue
     // o antes de 0,34 s desde el último no lo vuelve a disparar: como mucho 2 destellos por segundo (WCAG 2.3.1, tres
-    // por segundo). Con movimiento reducido no hay subida ni bajada: aparece fijo y tenue durante lo mismo.
+    // por segundo). Con movimiento reducido no hay subida ni bajada de movimiento: aparece y se apaga con un fundido corto
+    // (0,12 s) y se queda tenue durante lo mismo, sin saltos de opacidad.
     const DANO_SUBIDA = 0.12, DANO_BAJADA = 0.4, DANO_MAX = 0.55, DANO_ESPERA = 0.34;
     function marcaDano() {
-      sonidoDano();
-      if (marcas.dano > 0 || marcas.danoEspera > 0) return;
+      if (marcas.dano > 0 || marcas.danoEspera > 0) return;   // ronda 4: el sonido sigue la misma cadencia que el destello
       marcas.dano = DANO_SUBIDA + DANO_BAJADA; marcas.danoEspera = DANO_ESPERA;
+      sonidoDano();
     }
     function marcaDisparo(arma) { if (arma === "escopeta") marcas.cono = 0.25; sonidoDisparo(arma); }
     const PULSO_TEXTO = "¡Pulso del Coloso! Sal del círculo";
@@ -6721,7 +6726,8 @@
       el.golpe.style.opacity = String(Math.min(1, marcas.golpe / 0.16));
       // Envolvente del destello: sube con edad / 0,12 s y baja en los últimos 0,4 s (la opacidad máxima es DANO_MAX).
       const edad = DANO_SUBIDA + DANO_BAJADA - marcas.dano;
-      el.dano.style.opacity = String(marcas.dano <= 0 ? 0 : reducirMovimiento ? DANO_MAX * 0.6
+      el.dano.style.opacity = String(marcas.dano <= 0 ? 0 : reducirMovimiento
+        ? DANO_MAX * 0.6 * Math.min(1, edad / DANO_SUBIDA) * Math.min(1, marcas.dano / DANO_SUBIDA)
         : DANO_MAX * Math.min(1, edad / DANO_SUBIDA) * Math.min(1, marcas.dano / DANO_BAJADA));
       el.cono.style.opacity = String(Math.min(1, marcas.cono / 0.25));
       const pulso = telegrafos.length > 0;
@@ -7827,6 +7833,9 @@
       if (terminado) return;
       terminado = true;
       resultado = res;
+      // Ronda 4: al acabar la partida el tiempo de efectos se congela y ya no se pinta con normalidad; se retiran aquí las
+      // láminas caducadas (antes quedaban montadas hasta destruir). Solo quita mallas; nada de lógica.
+      if (fx) { try { fx.podar(); } catch (err) { /* sin contexto */ } }
       soltarFuego();
       teclas = {};
       saltoPedido = false;
