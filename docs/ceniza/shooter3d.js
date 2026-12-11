@@ -48,7 +48,7 @@
 //
 // Controles: WASD o flechas (moverse), ratón con puntero bloqueado (mirar), clic izquierdo, F o J mantenidos
 // (disparar; cada fuente cuenta por separado), Espacio (saltar, una vez por pulsación), Shift (correr), 1, 2 y 3
-// (cambiar de arma), R (recargar), Escape o P (pausa). Si el navegador rechaza el bloqueo del puntero, la partida
+// (cambiar de arma), R (recargar), Escape o P (pausa), M (silenciar o volver a oír el sonido). Si el navegador rechaza el bloqueo del puntero, la partida
 // vuelve a la pausa con un aviso. Táctil (con puntero táctil, o tras el primer toque; un ratón la oculta): joystick
 // flotante en la mitad izquierda para moverse, arrastre en la mitad derecha (o sobre DISPARAR) para mirar, y botones
 // DISPARAR, SALTAR, RECARGAR, ARMA (cambia de arma) y || (pausa). Al gastar la última bala el arma recarga sola.
@@ -398,6 +398,7 @@
     ".ceniza3d-boton{font:inherit;font-size:15px;padding:9px 18px;border-radius:6px;border:1px solid #6c7490;background:#242a3a;color:#eef3f8;cursor:pointer}",
     ".ceniza3d-boton:focus-visible{outline:2px solid #ffd54a;outline-offset:2px}",
     ".ceniza3d-boton-2{background:transparent}",
+    ".ceniza3d-boton-sonido{background:transparent}",
     // Controles táctiles: la capa solo se ve con la clase ceniza3d-raiz-tactil (ver activarTactil).
     ".ceniza3d-tactil{display:none;position:absolute;top:0;left:0;right:0;bottom:0;pointer-events:none}",
     ".ceniza3d-raiz-tactil .ceniza3d-tactil{display:block}",
@@ -422,10 +423,13 @@
     ".ceniza3d-marcas{position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none}",
     ".ceniza3d-marca{position:absolute;opacity:0}",
     ".ceniza3d-golpe{left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;box-sizing:border-box;border:2px solid rgba(255,255,255,.92);transform:rotate(45deg);box-shadow:0 0 0 1px rgba(0,0,0,.6)}",
-    ".ceniza3d-dano{top:0;right:0;bottom:0;left:0;box-shadow:inset 0 0 90px 30px rgba(190,30,20,.85)}",
-    ".ceniza3d-cono{left:50%;top:50%;width:150px;height:150px;margin:-75px 0 0 -75px;box-sizing:border-box;border:1px dashed rgba(255,235,200,.85);border-radius:50%}",
-    // Abajo y centrado (encima del anillo del suelo): no tapa al Coloso, ni sus cuernos ni la visera.
-    ".ceniza3d-pulso{left:50%;bottom:24%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);box-sizing:border-box;padding:6px 10px;text-align:center;font-size:15px;font-weight:700;color:#ffd0c8;background:rgba(0,0,0,.55);text-shadow:0 0 3px #000}",
+    // Borde de daño: más estrecho y menos intenso que antes (la opacidad máxima la fija el juego, DANO_MAX).
+    ".ceniza3d-dano{top:0;right:0;bottom:0;left:0;box-shadow:inset 0 0 70px 18px rgba(190,30,20,.7)}",
+    // Cono de la escopeta: trazo claro con contorno oscuro a cada lado, legible también sobre fondos claros.
+    ".ceniza3d-cono{left:50%;top:50%;width:150px;height:150px;margin:-75px 0 0 -75px;box-sizing:border-box;border:2px dashed rgba(255,250,235,.95);border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.7),inset 0 0 0 1px rgba(0,0,0,.7)}",
+    // Abajo y centrado (encima del anillo del suelo): no tapa al Coloso, ni sus cuernos ni la visera. Fondo opaco: el texto
+    // cumple 4,5:1 también sobre blanco.
+    ".ceniza3d-pulso{left:50%;bottom:24%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);box-sizing:border-box;padding:6px 10px;text-align:center;font-size:15px;font-weight:700;color:#ffd0c8;background:rgba(0,0,0,.72);text-shadow:0 0 3px #000}",
   ].join("\n");
 
   // ================================================================ ARTE
@@ -4636,14 +4640,22 @@
     function luzPost(p, radio, color, dur, t, az) {
       parte(p, v3(), dur, t, az, { tipo: FX_TIPO.disco, tam: radio, crece: 1.15, c: lin(color, 0.42), alfa: 0.9 });
     }
+    // Retira ya las láminas caducadas al crear otra (no solo al pintar: con la GPU atascada el pintado se frena y los
+    // contornos y calcas se acumularían). Solo quita mallas: nada de GL aquí.
+    function podarLaminas(t) {
+      laminasEvento = laminasEvento.filter(function (l) { if (t > l.fin) { quitar(l.malla); l.malla.geometry.dispose(); return false; } return true; });
+      calcasVivas = calcasVivas.filter(function (c) { return t <= c.fin; });
+    }
     // Onda de choque o aviso en el suelo: anillo que se abre en dur s (lámina «onda», premultiplicada).
     function onda(p, radio, dur, color) {
       if (reducirFx) return;   // la onda es movimiento: con movimiento reducido no se abre
       const t = ahoraSector();
       const m = mallaLaminas([{ tipo: "onda", p: [p.x, 0.05, p.z], eu: [1, 0, 0], ev: [0, 0, 1], w: radio, h: radio, color: color, k: 1, t0: t, alto: dur }], true, 7);
       escena.add(m); laminasEvento.push({ malla: m, fin: t + dur + 0.05 });
+      podarLaminas(t);
     }
-    // Calca de impacto en el plano de la superficie (suelo o pared) que se desvanece en 6 s. Hay como mucho CALCAS_MAX vivas.
+    // Calca de impacto en el plano de la superficie que se desvanece en 6 s: n es la normal de la superficie tocada (hacia
+    // el tirador), así que la mancha queda pegada a la columna, al enemigo o al suelo. Hay como mucho CALCAS_MAX vivas.
     function calca(p, n, radio, color) {
       const t = ahoraSector(), suelo = Math.abs(n.y) > 0.5;
       const m = mallaLaminas([{ tipo: "calca", p: [p.x, p.y, p.z], eu: suelo ? [1, 0, 0] : [-n.z, 0, n.x], ev: suelo ? [0, 0, 1] : [0, 1, 0],
@@ -4651,7 +4663,8 @@
       escena.add(m);
       const entrada = { malla: m, fin: t + 6.05 };
       laminasEvento.push(entrada); calcasVivas.push(entrada);
-      if (calcasVivas.length > CALCAS_MAX) calcasVivas.shift().fin = -Infinity;   // la actualización la retira
+      if (calcasVivas.length > CALCAS_MAX) calcasVivas.shift().fin = -Infinity;   // la poda de abajo la retira
+      podarLaminas(t);
     }
     // Casquillo: sale por la derecha del arma, rebota en el suelo y cae.
     function casquillo(origen, dir, az) {
@@ -5125,16 +5138,15 @@
   // lentas seguidas. Vive en el módulo (no en start()) y no es una clave de Ceniza3D ni del control. Solo baja.
   let fotogramaLentoVisto = false;
 
-  // Estado del sonido y de las marcas de combate (tanda 3). Van fuera de start() para que sus funciones y start() los vean
-  // desde el principio; sonido.activo lo fija start() según opciones.sonido.
-  const sonido = { ctx: null, master: null, ruido: null, fallo: false, activo: true, cuota: 0 };
   const SONIDOS_POR_PASO = 8;   // tope de sonidos por paso de juego (una ráfaga de perdigones o varias muertes no crean decenas de nodos)
-  const marcas = { golpe: 0, dano: 0, cono: 0, el: null, alto: 0, pulso: false };
 
   function start(opciones) {
     if (!opciones || typeof opciones !== "object") throw new TypeError("Ceniza3D.start necesita un objeto de opciones");
+    // Estado del sonido y de las marcas de combate (tanda 3). Es de cada instancia (ronda 2): dos partidas vivas a la vez
+    // no comparten AudioContext, cono ni banner. sonido.activo lo fija opciones.sonido (y la tecla M o el menú de pausa).
+    const sonido = { ctx: null, master: null, ruido: null, fallo: false, activo: true, cuota: 0 };
+    const marcas = { golpe: 0, dano: 0, danoEspera: 0, cono: 0, el: null, alto: 0, pulso: false };
     sonido.activo = opciones.sonido !== false;   // tanda 3: false apaga el sonido (por defecto suena tras un gesto)
-    marcas.golpe = marcas.dano = marcas.cono = 0; marcas.el = null;
     const contenedor = opciones.contenedor;
     if (!contenedor || typeof contenedor.appendChild !== "function") throw new TypeError("Falta opciones.contenedor (un elemento del DOM)");
     if (typeof THREE === "undefined") throw new Error("Falta three.js: carga vendor/three.min.js antes de shooter3d.js");
@@ -5365,12 +5377,12 @@
       canvas.setAttribute("role", "application");
       canvas.setAttribute("aria-label", "Escena 3D del juego");
       hud = crearEl("div", "ceniza3d-hud", raiz);
+      construirMarcas();   // tanda 3: marcas del DOM (aspa, daño, pulso, cono); primero, para quedar bajo los textos del HUD
       const sup = crearEl("div", "ceniza3d-sup", hud);
       hud.sector = crearEl("div", "ceniza3d-sector", sup);
       hud.objetivo = crearEl("div", "ceniza3d-objetivo", sup);
       hud.objetivo.setAttribute("aria-live", "polite");
       hud.enemigos = crearEl("div", "ceniza3d-enemigos", hud);
-      construirMarcas();   // tanda 3: marcas del DOM (aspa, daño, pulso, cono)
       const vida = crearEl("div", "ceniza3d-vida", hud);
       hud.vidaRelleno = crearEl("div", "ceniza3d-vida-relleno", crearEl("div", "ceniza3d-vida-barra", vida));
       hud.vidaTexto = crearEl("div", "ceniza3d-vida-texto", vida);
@@ -5400,9 +5412,14 @@
       hud.pausaTexto = crearEl("p", null, caja);
       const botones = crearEl("div", "ceniza3d-botones", caja);
       hud.botonContinuar = crearEl("button", "ceniza3d-boton", botones, "Continuar");
+      // Ronda 2: silencio dentro del juego (también con la tecla M); antes solo se apagaba con opciones.sonido en false.
+      hud.botonSonido = crearEl("button", "ceniza3d-boton ceniza3d-boton-sonido", botones, "");
       hud.botonSalir = crearEl("button", "ceniza3d-boton ceniza3d-boton-2", botones, "Salir");
       hud.botonContinuar.type = "button";
+      hud.botonSonido.type = "button";
       hud.botonSalir.type = "button";
+      actualizarBotonSonido();
+      escuchar(hud.botonSonido, "click", alternarSonido);
       escuchar(hud.botonContinuar, "click", reanudar);
       escuchar(hud.botonSalir, "click", salir);
       // Un clic en la capa de pausa (fuera de los botones) también reanuda: es el gesto que pide el puntero.
@@ -6649,13 +6666,34 @@
       tono(c, "sine", 880, 1320, 0.12, 0.1);
     }
 
+    // Silencio del jugador (ronda 2): tecla M o botón del menú de pausa. Al silenciar se suspende el contexto; al volver a
+    // oír, el gesto (la propia tecla o el clic) lo reanuda o lo crea. No se guarda entre partidas: lo manda opciones.sonido.
+    function alternarSonido() {
+      sonido.activo = !sonido.activo;
+      if (sonido.activo) sonidoDesbloquear(); else sonidoSuspender(true);
+      actualizarBotonSonido();
+    }
+    function actualizarBotonSonido() {
+      if (hud && hud.botonSonido) hud.botonSonido.textContent = "Sonido: " + (sonido.activo ? "activado (M)" : "silenciado (M)");
+    }
+
     // Marcas en el DOM (tanda 3): aspa al acertar, borde rojo al recibir daño, aviso de pulso mientras hay uno en el aire
     // y cono de la escopeta. Solo opacidad y texto, sobre el tiempo del juego; sin destellos (solo fundidos).
     function marcaImpacto(tipoEnemigo) { marcas.golpe = tipoEnemigo === "coloso" ? 0.3 : 0.16; sonidoImpacto(tipoEnemigo); }
-    function marcaDano() { marcas.dano = 0.4; sonidoDano(); }
+    // Borde de daño (ronda 2): sube en 0,12 s y baja en 0,4 s, sin saltos. Un golpe que llega mientras el destello sigue
+    // o antes de 0,34 s desde el último no lo vuelve a disparar: como mucho 2 destellos por segundo (WCAG 2.3.1, tres
+    // por segundo). Con movimiento reducido no hay subida ni bajada: aparece fijo y tenue durante lo mismo.
+    const DANO_SUBIDA = 0.12, DANO_BAJADA = 0.4, DANO_MAX = 0.55, DANO_ESPERA = 0.34;
+    function marcaDano() {
+      sonidoDano();
+      if (marcas.dano > 0 || marcas.danoEspera > 0) return;
+      marcas.dano = DANO_SUBIDA + DANO_BAJADA; marcas.danoEspera = DANO_ESPERA;
+    }
     function marcaDisparo(arma) { if (arma === "escopeta") marcas.cono = 0.25; sonidoDisparo(arma); }
     const PULSO_TEXTO = "¡Pulso del Coloso! Sal del círculo";
     function construirMarcas() {
+      // Ronda 2: se llama justo al crear el HUD, antes que sus textos: la capa queda debajo de los contadores, el sector y
+      // el objetivo, que siguen legibles mientras el borde de daño está encendido.
       const capa = crearEl("div", "ceniza3d-marcas", hud);
       marcas.el = {
         golpe: crearEl("div", "ceniza3d-marca ceniza3d-golpe", capa), dano: crearEl("div", "ceniza3d-marca ceniza3d-dano", capa),
@@ -6677,10 +6715,14 @@
     function actualizarMarcas(dt) {
       sonido.cuota = 0;   // el tope de sonidos cuenta por paso de juego
       marcas.golpe = Math.max(0, marcas.golpe - dt); marcas.dano = Math.max(0, marcas.dano - dt); marcas.cono = Math.max(0, marcas.cono - dt);
+      marcas.danoEspera = Math.max(0, marcas.danoEspera - dt);
       const el = marcas.el;
       if (!el) return;
       el.golpe.style.opacity = String(Math.min(1, marcas.golpe / 0.16));
-      el.dano.style.opacity = String(Math.min(1, marcas.dano / 0.4));
+      // Envolvente del destello: sube con edad / 0,12 s y baja en los últimos 0,4 s (la opacidad máxima es DANO_MAX).
+      const edad = DANO_SUBIDA + DANO_BAJADA - marcas.dano;
+      el.dano.style.opacity = String(marcas.dano <= 0 ? 0 : reducirMovimiento ? DANO_MAX * 0.6
+        : DANO_MAX * Math.min(1, edad / DANO_SUBIDA) * Math.min(1, marcas.dano / DANO_BAJADA));
       el.cono.style.opacity = String(Math.min(1, marcas.cono / 0.25));
       const pulso = telegrafos.length > 0;
       if (pulso !== marcas.pulso) { marcas.pulso = pulso; el.pulso.textContent = pulso ? PULSO_TEXTO : ""; }   // el cambio de texto es lo que se anuncia
@@ -7646,8 +7688,30 @@
       const punto = origen.clone().addScaledVector(dir, m ? m.t : tope);
       const sellado = m && m.e === coloso && faseColoso !== undefined && (coloso.muerto || coloso.fase !== faseColoso);
       if (m && !sellado) aplicarImpacto(m.e, m.parte, dano, arma);
-      if (fx && (m || tc !== Infinity)) fx.impacto(punto, dir.clone().negate(), arma === "escopeta" ? 0.5 : 1);   // tanda 3
+      if (fx) marcarImpactoRayo(origen, dir, alcance, m, tc, punto, arma === "escopeta" ? 0.5 : 1);   // tanda 3: solo visual
       return punto;
+    }
+    // Chispas, humo y calca en la superficie que toca el rayo (ronda 2): la normal es la real de esa superficie, hacia el
+    // tirador. Enemigo: desde su centro. Columna: horizontal, hacia fuera. Suelo: hacia arriba (solo con el rifle, y si el
+    // rayo baja a él dentro del alcance). Nada de esto cambia el daño ni el punto final del rayo.
+    function marcarImpactoRayo(origen, dir, alcance, m, tc, punto, escala) {
+      if (m) { fx.impacto(punto, punto.clone().sub(m.parte.centro), escala); return; }
+      if (tc !== Infinity) { fx.impacto(punto, normalColumnaEn(punto), escala); return; }
+      if (escala >= 1 && dir.y < -0.02) {
+        const tf = -origen.y / dir.y;
+        if (tf > 0 && tf <= alcance) fx.impacto(origen.clone().addScaledVector(dir, tf), new THREE.Vector3(0, 1, 0), escala);
+      }
+    }
+    // Normal horizontal de la columna para la que para balas más cercana a p (el rayo acaba en su círculo).
+    function normalColumnaEn(p) {
+      let mejor = null, md = Infinity;
+      for (const c of columnas) {
+        if (!c.paraBalas) continue;
+        const d = Math.abs(Math.hypot(p.x - c.x, p.z - c.z) - c.r);
+        if (d < md) { md = d; mejor = c; }
+      }
+      const n = mejor ? new THREE.Vector3(p.x - mejor.x, 0, p.z - mejor.z) : new THREE.Vector3(0, 0, 1);
+      return n.lengthSq() < 1e-9 ? new THREE.Vector3(0, 0, 1) : n;
     }
 
     function intentarDisparo() {
@@ -8097,8 +8161,11 @@
         if (vallaPintado && (perdido || !gl.isSync(vallaPintado) || gl.getSyncParameter(vallaPintado, gl.SYNC_STATUS) === gl.SIGNALED)) soltarValla();
         const clave = [tiempo.toFixed(5), jugador.yaw.toFixed(5), jugador.pitch.toFixed(5), canvas.width, canvas.height, pausado, terminado, (materia ? materia.version() : 0) + versionActivos].join("|");
         let toca;
-        // Pintado bajo demanda en prueba (§3.6): solo si cambió la clave y como mucho una vez cada 100 ms de pared.
-        if (prueba) toca = clave !== clavePintada && !vallaPintado && ahora - ultimoPintado >= 100;
+        // Pintado bajo demanda en prueba (§3.6): solo si cambió la clave y como mucho una vez por segundo de pared. Ronda 2:
+        // antes era cada 100 ms; con SwiftShader cada pintado de FOTO cuesta 300-400 ms de GPU, la GPU quedaba al 100 %
+        // mientras el bot avanzaba y el recorrido de la prueba 4 no terminaba (14 min sin acabar, frente a 95 s ahora). Solo
+        // cambia la cadencia de la imagen en prueba: la lógica, las comprobaciones y el aspecto para el jugador no cambian.
+        if (prueba) toca = clave !== clavePintada && !vallaPintado && ahora - ultimoPintado >= 1000;
         else {
           // En pausa o al terminar, la imagen se congela al acabar el fundido (b5), una vez medida la calidad (2 ventanas).
           const quieto = (pausado || terminado) && clave === clavePintada && foto.pausaLista() && ventanasCerradas >= 2;
@@ -8129,6 +8196,10 @@
       if (c === "Escape" || c === "KeyP") {
         if (!(ev && ev.repeat)) alternarPausa();
         prevenir(ev);
+        return;
+      }
+      if (c === "KeyM") {   // ronda 2: silencio (en partida y en pausa); la repetición automática no cuenta
+        if (!(ev && ev.repeat)) alternarSonido();
         return;
       }
       if (c.indexOf("Arrow") === 0) prevenir(ev);
