@@ -419,8 +419,9 @@
     ".ceniza3d-tactil-pausa{right:8px;top:8px;width:40px;height:40px;font-size:18px}",
     ".ceniza3d-raiz-tactil .ceniza3d-sup{right:64px}",
     ".ceniza3d-raiz-tactil .ceniza3d-enemigos{top:56px;right:14px}",
-    ".ceniza3d-raiz-tactil .ceniza3d-arma{top:78px;bottom:auto;right:14px}",
-    ".ceniza3d-raiz-tactil .ceniza3d-municion{top:100px;bottom:auto;right:14px;font-size:18px}",
+    // Tanda 3 (legibilidad): arma y munición bajan para que sus cajas no se solapen con la de enemigos (6 y 7 px antes).
+    ".ceniza3d-raiz-tactil .ceniza3d-arma{top:88px;bottom:auto;right:14px}",
+    ".ceniza3d-raiz-tactil .ceniza3d-municion{top:120px;bottom:auto;right:14px;font-size:18px}",
     ".ceniza3d-raiz-tactil .ceniza3d-vida{top:76px;bottom:auto;left:14px}",
     // Tanda 3: marcas de combate (opacidad fijada por el juego; sin animaciones ni destellos).
     ".ceniza3d-marcas{position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none}",
@@ -432,7 +433,12 @@
     ".ceniza3d-cono{left:50%;top:50%;width:150px;height:150px;margin:-75px 0 0 -75px;box-sizing:border-box;border:2px dashed rgba(255,250,235,.95);border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.7),inset 0 0 0 1px rgba(0,0,0,.7)}",
     // Abajo y centrado (encima del anillo del suelo): no tapa al Coloso, ni sus cuernos ni la visera. Fondo opaco: el texto
     // cumple 4,5:1 también sobre blanco.
-    ".ceniza3d-pulso{left:50%;bottom:24%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);box-sizing:border-box;padding:6px 10px;text-align:center;font-size:15px;font-weight:700;color:#ffd0c8;background:rgba(0,0,0,.72);text-shadow:0 0 3px #000}",
+    ".ceniza3d-pulso{left:50%;bottom:24%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);box-sizing:border-box;display:flex;align-items:center;gap:10px;padding:6px 10px;text-align:center;font-size:15px;font-weight:700;color:#ffd0c8;background:rgba(0,0,0,.72);text-shadow:0 0 3px #000}",
+    // Tanda 3 (legibilidad): esquema del círculo de peligro (3,5 m) con el jugador en el centro. Cubre el círculo que el
+    // suelo en pantalla no llega a mostrar; el borde claro y el punto blanco lo separan del fondo oscuro.
+    ".ceniza3d-pulso-texto{min-width:0}",
+    ".ceniza3d-pulso-radar{position:relative;flex:0 0 auto;width:44px;height:44px;box-sizing:border-box;border:2px solid #ffd0c8;border-radius:50%;background:rgba(255,59,46,.55);box-shadow:0 0 0 1px #000}",
+    ".ceniza3d-pulso-radar::after{content:\"\";position:absolute;left:50%;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;box-sizing:border-box;border-radius:50%;background:#fff;box-shadow:0 0 0 1px #000}",
   ].join("\n");
 
   // ================================================================ ARTE
@@ -4077,7 +4083,7 @@
     "varying vec2 vUv; varying vec3 vW; varying vec4 vL; varying vec4 vL2; varying vec3 vC; varying float vProf;",
     "float ruido2(vec2 x) { return ruido3(vec3(x, 0.5)); }",
     "void main() {",
-    "  int tipo = int(vL.x + 0.5); float a = 0.0, r = length(vUv), t = uT;",
+    "  int tipo = int(vL.x + 0.5); float a = 0.0, r = length(vUv), t = uT; vec3 cc = vC;",
     "  if (tipo == 0) a = exp(-2.6 * r * r) * (1.0 - smoothstep(0.75, 1.0, r));",   // gaussiano sin borde (D7)
     "  else if (tipo == 1) {",   // gobo del lucernario: mancha de sol con la sombra de las correas (cada 2,75 m) y nubes
     // Ronda 3 (M3): ya no son baldosas claras sobre suelo oscuro. Una mancha de sol trapezoidal (semiancho de 1,0 a 1,5 m
@@ -4127,10 +4133,21 @@
     "  } else if (tipo == 10) {",   // tanda 3: calca de impacto (mancha de hollín) que se desvanece en L2.y s
     "    float e = clamp((t - vL2.w) / max(vL2.y, 0.1), 0.0, 1.0); if (e >= 1.0) discard;",
     "    a = exp(-r * r * 4.5) * (1.0 - smoothstep(0.6, 1.0, r)) * (0.75 + 0.5 * ruido2(vUv * 3.0 + vec2(vL2.w))) * (1.0 - e * e) * 0.85;",
-    "  } else if (tipo == 11) {",   // tanda 3 (ronda 2): contorno fijo del círculo de peligro del pulso (r = 1 ↔ 3,5 m), con guiones
+    // Tanda 3 (ronda 2, legibilidad): el aviso del pulso lleva un borde oscuro por fuera (tinta) además del trazo rojo, para
+    // que su contorno llegue a 3:1 contra el hielo claro (WCAG 1.4.11) sin depender solo del tono. cc: color de salida.
+    "  } else if (tipo == 11) {",   // contorno fijo del círculo de peligro del pulso (r = 1 ↔ 3,5 m), con guiones
     "    float e = (t - vL2.w) / max(vL2.y, 0.1); if (e < 0.0 || e > 1.0) discard;",   // sin movimiento: solo se enciende y se apaga
     "    float guion = step(0.3, fract(atan(vUv.y, vUv.x) * 0.15915494 * 14.0));",
-    "    a = exp(-pow((r - 1.0) / 0.028, 2.0)) * guion * smoothstep(0.0, 0.1, e * max(vL2.y, 0.1)) * (1.0 - smoothstep(0.96, 1.0, e));",
+    "    float nucleo = exp(-pow((r - 1.0) / 0.028, 2.0)) * guion;",
+    "    float borde = 0.95 * (1.0 - smoothstep(0.045, 0.085, abs(r - 1.0))) * guion, mx = max(nucleo, borde);",
+    "    a = mx * smoothstep(0.0, 0.1, e * max(vL2.y, 0.1)) * (1.0 - smoothstep(0.96, 1.0, e));",
+    "    cc = mix(vec3(0.012, 0.009, 0.008), vC, nucleo / max(mx, 1e-4));",
+    "  } else if (tipo == 12) {",   // onda del aviso de pulso: la de tipo 9 con el mismo borde oscuro que el contorno
+    "    float e = (t - vL2.w) / max(vL2.y, 0.05); if (e < 0.0 || e > 1.0) discard; float k = 1.0 - (1.0 - e) * (1.0 - e), rr = mix(0.25, 0.98, k), g = 0.04 + 0.08 * e;",
+    "    float nucleo = exp(-pow((r - rr) / g, 2.0)) * (0.7 + 0.6 * ruido2(vUv * 5.0 + vec2(vL2.w)));",
+    "    float borde = 0.95 * (1.0 - smoothstep(1.4 * g, 1.4 * g + 0.035, abs(r - rr))), mx = max(nucleo, borde);",
+    "    a = mx * pow(1.0 - e, 1.4);",
+    "    cc = mix(vec3(0.012, 0.009, 0.008), vC, nucleo / max(mx, 1e-4));",
     "  }",
     // Ronda 2 (ALTO 1, D7): claros de las balas enemigas en las cortinas y las láminas rasantes, como el post con el
     // aire y los rayos: entero hasta r0 (1,1 × el radio de la bala visto, entre 26 y 48 px, que cubre el anillo de
@@ -4146,11 +4163,13 @@
     "  if (vL.z > 0.5 && vL.z < 1.5) a *= 0.85 + 0.15 * (0.5 + 0.5 * sin(6.2832 * 0.1 * t));",
     "  if (vL.z > 3.5 && vL.z < 4.5) a *= 0.9 + 0.1 * sin(6.2832 * 0.07 * t);",
     "  a *= vL.y * smoothstep(0.4, 2.0, vProf);",
-    "  float f = vL.w > 0.5 ? 0.0 : clamp((vProf - uNiebla.x) / (uNiebla.y - uNiebla.x), 0.0, 1.0);",
+    // Tanda 3 (ronda 2, legibilidad): el aviso del pulso (11 y 12) no se mezcla con la niebla: su borde oscuro tiene que
+    // seguir siendo oscuro a cualquier distancia.
+    "  float f = vL.w > 0.5 || tipo == 11 || tipo == 12 ? 0.0 : clamp((vProf - uNiebla.x) / (uNiebla.y - uNiebla.x), 0.0, 1.0);",
     "  if (tipo == 2) f = 1.0 - exp(-0.6 * f * f);",   // ronda 1 (ALTO 5): el camino de S3 con su propia niebla, más suave
     "  if (a < 0.001) discard;",
-    "  if (uPremult > 0.5) { vec3 c = mix(vC, uNieblaCol, f * 0.7); gl_FragColor = vec4(c * a, a); }",
-    "  else gl_FragColor = vec4(vC * a * (1.0 - f) * (tipo == 5 || tipo == 6 ? 1.0 : uK), 0.0);",   // el umbral oro no se escala (≤ 0,9)
+    "  if (uPremult > 0.5) { vec3 c = mix(cc, uNieblaCol, f * 0.7); gl_FragColor = vec4(c * a, a); }",
+    "  else gl_FragColor = vec4(cc * a * (1.0 - f) * (tipo == 5 || tipo == 6 ? 1.0 : uK), 0.0);",   // el umbral oro no se escala (≤ 0,9)
     "  #include <colorspace_fragment>",
     "}",
   ].join("\n");
@@ -4406,7 +4425,7 @@
     // Láminas: cuadro con centro p, ejes (eu, ev) y semiejes (w, h); tipo, k y modulación por vértice.
     // Tanda 3 (combate): onda (anillo de choque o aviso de pulso en el suelo, dura L2.y s) y calca (mancha de impacto que
     // se desvanece en L2.y s). Premultiplicadas: nunca tocan el alfa de destino (la máscara de rayos no las ve).
-    const TIPO_LAMINA = { gauss: 0, gobo: 1, camino: 2, cortina: 3, rasante: 4, umbral: 5, grietas: 6, soldadura: 7, anillo: 8, onda: 9, calca: 10, contorno: 11 };
+    const TIPO_LAMINA = { gauss: 0, gobo: 1, camino: 2, cortina: 3, rasante: 4, umbral: 5, grietas: 6, soldadura: 7, anillo: 8, onda: 9, calca: 10, contorno: 11, avisoOnda: 12 };
     function geoLaminas(lista) {
       const P = [], UV = [], C = [], L1 = [], L2 = [], B = [], I = [];
       const c0 = v3(), eu = v3(), ev = v3(), q = v3();
@@ -4671,10 +4690,10 @@
       calcasVivas = calcasVivas.filter(function (c) { return t <= c.fin; });
     }
     // Onda de choque o aviso en el suelo: anillo que se abre en dur s (lámina «onda», premultiplicada).
-    function onda(p, radio, dur, color) {
+    function onda(p, radio, dur, color, tipo) {
       if (reducirFx()) return;   // la onda es movimiento: con movimiento reducido no se abre
       const t = ahoraSector();
-      const m = mallaLaminas([{ tipo: "onda", p: [p.x, 0.05, p.z], eu: [1, 0, 0], ev: [0, 0, 1], w: radio, h: radio, color: color, k: 1, t0: t, alto: dur }], true, 7);
+      const m = mallaLaminas([{ tipo: tipo || "onda", p: [p.x, 0.05, p.z], eu: [1, 0, 0], ev: [0, 0, 1], w: radio, h: radio, color: color, k: 1, t0: t, alto: dur }], true, 7);
       escena.add(m); laminasEvento.push({ malla: m, fin: t + dur + 0.05 });
       podarLaminas(t);
     }
@@ -4728,7 +4747,9 @@
       }
     }
     // Impacto (escala 0,5 para los perdigones): chispas con rampa que rebotan, humo corto, luz de post y calca.
-    function impacto(punto, normal, escala) {
+    // sobreEnemigo (tanda 3, legibilidad): no se pone calca de hollín sobre un enemigo o el Coloso; su silueta oscura quedaba
+    // tapada. Las chispas, el humo y la luz siguen igual.
+    function impacto(punto, normal, escala, sobreEnemigo) {
       const t = ahoraSector(), az = azarCombate(t, 3), k = escala || 1, n = normal.clone().normalize();
       const p = punto.clone().addScaledVector(n, 0.04);
       for (let i = 0; i < Math.round(9 * k); i++) {
@@ -4739,7 +4760,7 @@
       luzPost(p, 0.5 * k + 0.2, 0xffc27a, 0.06, t, az);
       // Calca solo de los disparos de una bala (rifle): cada perdigón de la escopeta (k 0,5) crearía una malla
       // nueva. Va desde el punto desplazado, como las chispas, para no pelearse con el suelo o la pared.
-      if (k >= 1) calca(p, n, 0.2 + 0.1 * az(), 0x2a2724);
+      if (k >= 1 && !sobreEnemigo) calca(p, n, 0.2 + 0.1 * az(), 0x2a2724);
     }
     // Explosión (plasma o pulso del Coloso): onda de choque, destello, esquirlas y humo. color: hex sRGB oscuro (no da bloom).
     function explosion(punto, radio, color) {
@@ -4781,7 +4802,7 @@
       const t = ahoraSector();
       const m = mallaLaminas([{ tipo: "contorno", p: [x, 0.06, z], eu: [1, 0, 0], ev: [0, 0, 1], w: 3.5, h: 3.5, color: 0xb8382c, k: 1, t0: t, alto: dur }], true, 7);
       escena.add(m); laminasEvento.push({ malla: m, fin: t + dur + 0.05 });
-      onda(new THREE.Vector3(x, 0, z), 3.5, dur, 0xb8382c);
+      onda(new THREE.Vector3(x, 0, z), 3.5, dur, 0xb8382c, "avisoOnda");
     }
     // Recogida: destellos suaves que suben, con el color de la recompensa a 0,6 (sin bloom).
     function recogida(punto, tipo) {
@@ -5294,9 +5315,10 @@
       try { return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (err) { return false; }
     })();
     // Ronda 1 (legibilidad): si el usuario cambia la preferencia durante la partida, se aplica al momento (sin recargar).
+    // Tanda 3 (código, fuga): la escucha va por escuchar(), así destruir() la retira; antes quedaba viva en cada partida.
     try {
       const preferencia = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
-      if (preferencia && preferencia.addEventListener) preferencia.addEventListener("change", function (e) { reducirMovimiento = !!e.matches; });
+      if (preferencia && preferencia.addEventListener) escuchar(preferencia, "change", function (e) { reducirMovimiento = !!e.matches; });
     } catch (err) { /* sin matchMedia: queda el valor inicial */ }
     // Calidad automática (D4, ventanaCalidad): acumulador de la ventana en curso; el siguiente intervalo se descarta
     // (arranque, pausa, pestaña, sector o bajada); bajarYa: bajada en caliente pedida para el siguiente fotograma.
@@ -5701,12 +5723,13 @@
         ? accion + " Joystick a la izquierda: moverse · Arrastra a la derecha, o sobre DISPARAR, para mirar · " +
           "DISPARAR, SALTAR, RECARGAR y ARMA · II pausa"
         : accion + " WASD mueve · Ratón mira · Espacio salta · Shift corre · Clic, F o J dispara · R recarga · " +
-          "1, 2 y 3 cambian de arma · Esc o P pausa";
+          "1, 2 y 3 cambian de arma · M silencia el sonido · Esc o P pausa";
       hud.pausaAviso.textContent = avisoPausa;
       hud.pausaAviso.style.display = avisoPausa ? "" : "none";
       hud.botonContinuar.textContent = haJugado ? "Continuar" : "Empezar";
       hud.botonContinuar.style.display = "";
       hud.botonSalir.style.display = "";
+      if (hud.botonSonido) hud.botonSonido.style.display = "";
       hud.pausa.style.display = "flex";
     }
 
@@ -5724,6 +5747,7 @@
       hud.pausaAviso.style.display = avisoFin ? "" : "none";
       hud.botonContinuar.style.display = "none";
       hud.botonSalir.style.display = "none";
+      if (hud.botonSonido) hud.botonSonido.style.display = "none";   // tanda 3 (legibilidad): sin salida, no queda un control suelto
       hud.pausa.style.display = "flex";
     }
 
@@ -6004,7 +6028,7 @@
       try { fx.liberar(); } catch (err) { /* sin contexto */ }
       fx = null;
       for (const b of balas) b.malla.traverse(function (o) { o.layers.set(0); });
-      for (const t of telegrafos) t.malla.layers.set(0);
+      for (const t of telegrafos) { t.malla.layers.set(0); if (t.borde) t.borde.traverse(function (o) { o.layers.set(0); }); }
       if (canvas) delete canvas.dataset.fxDiag;
     }
 
@@ -6736,7 +6760,7 @@
       sonidoDano();
     }
     function marcaDisparo(arma) { if (arma === "escopeta") marcas.cono = 0.25; sonidoDisparo(arma); }
-    const PULSO_TEXTO = "¡Pulso del Coloso! Sal del círculo";
+    const PULSO_TEXTO = "¡Pulso del Coloso! Sal del círculo rojo, centrado en ti";
     function construirMarcas() {
       // Ronda 2: se llama justo al crear el HUD, antes que sus textos: la capa queda debajo de los contadores, el sector y
       // el objetivo, que siguen legibles mientras el borde de daño está encendido.
@@ -6745,6 +6769,11 @@
         golpe: crearEl("div", "ceniza3d-marca ceniza3d-golpe", capa), dano: crearEl("div", "ceniza3d-marca ceniza3d-dano", capa),
         cono: crearEl("div", "ceniza3d-marca ceniza3d-cono", capa), pulso: crearEl("div", "ceniza3d-marca ceniza3d-pulso", capa),
       };
+      // Tanda 3 (legibilidad): el aviso del pulso lleva un esquema completo del círculo de 3,5 m (el suelo que se ve
+      // en pantalla corta el círculo por abajo). Solo muestra el círculo y al jugador en el centro; el texto va aparte
+      // para que el cambio de texto sea lo que se anuncia.
+      marcas.el.pulsoTexto = crearEl("span", "ceniza3d-pulso-texto", marcas.el.pulso);
+      const radar = crearEl("span", "ceniza3d-pulso-radar", marcas.el.pulso); radar.setAttribute("aria-hidden", "true");
       // Región en vivo como el objetivo y los mensajes del HUD: el texto entra al empezar el aviso y sale al acabar.
       marcas.el.pulso.setAttribute("role", "status"); marcas.el.pulso.setAttribute("aria-live", "polite");
       aplicarCono();
@@ -6772,7 +6801,7 @@
         : DANO_MAX * Math.min(1, edad / DANO_SUBIDA) * Math.min(1, marcas.dano / DANO_BAJADA));
       el.cono.style.opacity = String(Math.min(1, marcas.cono / 0.25));
       const pulso = telegrafos.length > 0;
-      if (pulso !== marcas.pulso) { marcas.pulso = pulso; el.pulso.textContent = pulso ? PULSO_TEXTO : ""; }   // el cambio de texto es lo que se anuncia
+      if (pulso !== marcas.pulso) { marcas.pulso = pulso; el.pulsoTexto.textContent = pulso ? PULSO_TEXTO : ""; }   // el cambio de texto es lo que se anuncia
       el.pulso.style.opacity = pulso ? "1" : "0";
     }
 
@@ -6926,7 +6955,18 @@
       malla.position.set(x, 0.05, z);
       escenario.add(malla);
       if (fx) malla.layers.set(2);   // pase P0d (solo visual)
-      telegrafos.push({ malla: malla, x: x, z: z, t: AVISO_PULSO, hecho: false });
+      // Tanda 3 (ronda 2, legibilidad): el anillo rojo tapaba el borde del contorno y, sobre el hielo claro, el aviso no
+      // llegaba a 3:1. Dos anillos oscuros pegados a los bordes de dentro (el límite de 3,5 m no cambia) dan el contraste.
+      // Solo visual: no toca la posición ni el daño (eso sigue en actualizarTelegrafos).
+      const tinta = new THREE.MeshBasicMaterial({ color: 0x0d0a09, transparent: true, opacity: 0.92, depthWrite: false });
+      const borde = new THREE.Group();
+      borde.add(new THREE.Mesh(new THREE.RingGeometry(3.4, 3.5, 56), tinta));
+      borde.add(new THREE.Mesh(new THREE.RingGeometry(3.02, 3.1, 56), tinta));
+      borde.rotation.x = -Math.PI / 2;
+      borde.position.set(x, 0.055, z);
+      escenario.add(borde);
+      if (fx) borde.traverse(function (o) { o.layers.set(2); });   // pase P0d (solo visual)
+      telegrafos.push({ malla: malla, borde: borde, x: x, z: z, t: AVISO_PULSO, hecho: false });
       if (fx) fx.telegrafo(x, z, AVISO_PULSO);   // tanda 3: anillo de aviso en el suelo
       sonidoAviso();
     }
@@ -6941,6 +6981,7 @@
           efectoEsfera(new THREE.Vector3(t.x, 0.8, t.z), 0xff3b2e, 3.5, 0.5);
           if (fx) fx.explosion(new THREE.Vector3(t.x, 0.05, t.z), 3.5, 0xb8382c);   // tanda 3: onda del pulso
           desmontar(t.malla);
+          desmontar(t.borde);
           matsLibres.anillo.push(t.malla.material);
         }
       }
@@ -6951,6 +6992,7 @@
     function vaciarTelegrafos() {
       for (const t of telegrafos) {
         desmontar(t.malla);
+        desmontar(t.borde);
         matsLibres.anillo.push(t.malla.material);
       }
       telegrafos = [];
@@ -7751,7 +7793,7 @@
     // (ALTURA_BOVEDA_FX), porque por encima la bóveda se mete hacia el centro y la marca quedaría en el aire.
     // Escala < 1 (perdigones de la escopeta): sin marca de superficie, igual que el suelo; es intencionado.
     function marcarImpactoRayo(origen, dir, alcance, m, tc, punto, escala) {
-      if (m) { fx.impacto(punto, punto.clone().sub(m.parte.centro), escala); return; }
+      if (m) { fx.impacto(punto, punto.clone().sub(m.parte.centro), escala, true); return; }   // enemigo: sin calca
       if (tc !== Infinity) { fx.impacto(punto, normalColumnaEn(punto), escala); return; }
       if (escala < 1) return;
       const alturaMuro = def.id === "S1" ? ALTURA_BOVEDA_FX : ALTURA_MURO_FX;
