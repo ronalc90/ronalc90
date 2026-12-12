@@ -33,3 +33,16 @@ Reconstruido tras perder el documento original (wow.md / decisiones.md). Base de
 3. Corregir lo que el juez marque como alto o bloqueante. Medios y bajos, los que quepan.
 4. Tanda aprobada: verificación completa (suite, e2e, paridad) y, si el dueño lo pide, publicar en main.
 5. Si tras 5 rondas no aprueba, un juez decide si se conserva o se revierte.
+
+## Cierre de la tanda 3 (sin aprobación unánime)
+
+Decisión del dueño: cerrar la tanda 3 tal como está en `75602ca`, sin publicarla en main. Esta rama queda como respaldo.
+
+Pendiente conocido, sin resolver:
+- Alto (legibilidad, WCAG 2.3.1): el borde de daño queda fuera del control global de destellos; tiro y golpe pueden superar 3 destellos por segundo. Estimado por cálculo, no medido.
+- Medio (código): divergencia de pintado en el fotograma 250 sin resolver; sin pintado, 0 diferencias en 864.000 fotogramas.
+- Medio (legibilidad): el panel del aviso de pulso al 72 % tapa parte del suelo; sin captura propia.
+- Bajo: audio sin desbloquear con el clic de inicio; contexto de audio reanudado con el sonido silenciado; remate de victoria con reloj de rAF; el mensaje del commit dice 8684 líneas y son 8686.
+- Regla de coste en calidad baja y móvil: sin medir.
+
+Tandas 4 y 5: no empezadas.
