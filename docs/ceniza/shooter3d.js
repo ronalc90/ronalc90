@@ -429,6 +429,8 @@
     ".ceniza3d-golpe{left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;box-sizing:border-box;border:2px solid rgba(255,255,255,.92);transform:rotate(45deg);box-shadow:0 0 0 1px rgba(0,0,0,.6)}",
     // Borde de daño: más estrecho y menos intenso que antes (la opacidad máxima la fija el juego, DANO_MAX).
     ".ceniza3d-dano{top:0;right:0;bottom:0;left:0;box-shadow:inset 0 0 70px 18px rgba(190,30,20,.7)}",
+    // Ronda 5 (arte, medio): en pantallas pequeñas (844x390) el borde de 70 px tapaba casi toda la escena. Más estrecho.
+    "@media (max-width:900px),(max-height:520px){.ceniza3d-dano{box-shadow:inset 0 0 40px 6px rgba(190,30,20,.7)}}",
     // Cono de la escopeta: trazo claro con contorno oscuro a cada lado, legible también sobre fondos claros.
     ".ceniza3d-cono{left:50%;top:50%;width:150px;height:150px;margin:-75px 0 0 -75px;box-sizing:border-box;border:2px dashed rgba(255,250,235,.95);border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.7),inset 0 0 0 1px rgba(0,0,0,.7)}",
     // Abajo y centrado (encima del anillo del suelo): no tapa al Coloso, ni sus cuernos ni la visera. Fondo opaco: el texto
@@ -2525,13 +2527,15 @@
     while (!it.next().done) { /* de una vez */ }
     return out;
   }
-  // Corre un generador en trozos de ≤ 6 ms con setTimeout (fuera de prueba): ninguna tarea larga. vivo() false lo corta.
+  // Corre un generador en trozos con setTimeout (fuera de prueba): ninguna tarea larga. vivo() false lo corta.
+  // Ronda 5 (rendimiento, bajo): sin reloj de pared. Cada trozo son FRANJAS_POR_TROZO cesiones del generador (cada una son
+  // 32 filas del material). El resultado no depende de cuántas cesiones van por trozo.
   function correrPorFranjas(it, vivo, alAcabar) {
-    const reloj = function () { return performance.now(); };   // solo con renderer (navegador), fuera de prueba
+    const FRANJAS_POR_TROZO = 8;
     const paso = function () {
       if (!vivo()) return;
-      const t0 = reloj(); let r;
-      do { r = it.next(); } while (!r.done && reloj() - t0 < 6);
+      let r;
+      for (let k = 0; k < FRANJAS_POR_TROZO; k++) { r = it.next(); if (r.done) break; }
       if (r.done) alAcabar(); else setTimeout(paso, 0);
     };
     setTimeout(paso, 0);
@@ -3649,9 +3653,10 @@
   // 128 fase de Henyey-Greenstein hacia la clave · 256 centelleo especular (escarcha, tope 0,9) · 512 parpadeo de arco ·
   // 1024 frente de ráfaga (spindrift de S1) · 2048 tamaño mínimo en pantalla (≈ 3 px) · 4096 se aparta de los enemigos
   // vivos en pantalla (silueta D1) · 8192 techo: recortado por encima de y 1,2 m en el fragmento (humo bajo de S3) ·
-  // 16384 ventana: casi apagada sobre la almendra de la ventana de S3 (ronda 4, M3; las de hg también).
+  // 16384 ventana: casi apagada sobre la almendra de la ventana de S3 (ronda 4, M3; las de hg también) · 32768 cerca: sin
+  // el desvanecimiento de menos de 2,5 m de la cámara (ronda 5, sensación alto: el destello de boca está a 0,6 m).
   const FX_BANDERA = congelar({ rebote: 1, sinNiebla: 2, coloso: 4, rasante: 8, f2: 16, envolver: 32, rampa: 64, hg: 128, centelleo: 256, arco: 512, frente: 1024,
-    minimo: 2048, enemigos: 4096, techo: 8192, ventana: 16384 });
+    minimo: 2048, enemigos: 4096, techo: 8192, ventana: 16384, cerca: 32768 });
   const FX_CAPACIDAD = congelar({ aditivo: 24576, humo: 4096 });
 
   function hash32(a, b, c, d, e) {
@@ -3828,7 +3833,7 @@
   "  if (modo > 4.5 && modo < 5.5 && uColosoV.w > 0.0 && uColosoV.z < 0.0) { vec2 d = (mv.xy / dist - uColosoV.xy / -uColosoV.z) * vec2(1.0, 0.75); float r = uColosoV.w / -uColosoV.z; al *= 1.0 - smoothstep(r, 1.1 * r, length(d)); }",
   "  if (bit(fl, 2048.0) > 0.5) tam = max(tam, 6.0 * dist * uInvRes.y / projectionMatrix[1][1] * smoothstep(9.0, 14.0, dist));",
     "  tam = min(tam, 0.36 * dist / projectionMatrix[1][1]);",   // ≤ 18 % del alto de la pantalla (wow §2.7)
-    "  al *= smoothstep(0.8, 2.5, dist);",   // cerca de la cámara se desvanece
+    "  if (bit(fl, 32768.0) < 0.5) al *= smoothstep(0.8, 2.5, dist);",   // cerca de la cámara se desvanece (salvo bandera cerca)
     "  if (tipo > 1.5 && tipo < 2.5) al *= smoothstep(2.0, 8.0, dist);",   // ronda 1 (b8): ninguna brasa a la altura de los ojos
     // Ronda 4 (b2): las esquirlas de la membrana de S1 no pasan junto a la lente (se funden de 3,5 a 1,5 m) ni superan
     // el 3 % del alto de la pantalla: de cerca eran triángulos grises de 60 px.
@@ -4733,9 +4738,10 @@
       const t = ahoraSector(), az = azarCombate(t, 1), plasma = arma === "plasma";
       const boca = origen.clone().addScaledVector(dir, 0.6), n = plasma ? 4 : arma === "escopeta" ? 9 : 5;
       luzPost(boca, arma === "escopeta" ? 1.4 : 0.8, plasma ? 0x6ff2ff : 0xffd39a, 0.12, t, az);
-      // Ronda 4 (sensación, alto): destello de boca visible. Un disco brillante de 0,08 s en la punta del cañón, que crece al
-      // doble; antes solo había chispas de 0,04 m que se apagaban en 0,07 s y no se notaban en el encuadre.
-      parte(boca, v3(), 0.08, t, az, { tipo: FX_TIPO.disco, tam: plasma ? 0.06 : arma === "escopeta" ? 0.08 : 0.05, crece: 2, banderas: FX_BANDERA.minimo, c: lin(plasma ? 0xc8fbff : 0xfff1d0, 1) });
+      // Ronda 4 (sensación, alto): destello de boca visible. Ronda 5 (sensación, alto): el destello está a 0,6 m de la cámara,
+      // dentro del desvanecimiento de cerca (0,8 m), y se pintaba con alfa 0. Ahora va con la bandera cerca, dura 0,1 s y
+      // es algo mayor.
+      parte(boca, v3(), 0.1, t, az, { tipo: FX_TIPO.disco, tam: plasma ? 0.07 : arma === "escopeta" ? 0.1 : 0.065, crece: 1.6, banderas: FX_BANDERA.minimo | FX_BANDERA.cerca, c: lin(plasma ? 0xc8fbff : 0xfff1d0, 1) });
       for (let i = 0; i < n; i++) {
         const v = dir.clone().multiplyScalar(3 + 4 * az()).add(new THREE.Vector3((az() - 0.5) * 2, (az() - 0.5) * 2, (az() - 0.5) * 2));
         parte(boca, v, 0.1 + 0.12 * az(), t, az, { tipo: FX_TIPO.chispa, tam: 0.05, g: 6, tau: 0.05, banderas: FX_BANDERA.rampa, c: lin(plasma ? 0x6ff2ff : 0xffc27a, 0.95) });
@@ -4744,10 +4750,13 @@
     }
     // Trazador del rifle: puntos de luz repartidos por la línea (la línea del juego sigue igual); se apagan en 0,12 s.
     // Ronda 4 (arte, medio): 40 puntos de 0,1 m (antes 24 de 0,08 m y 0,07 s, finos y tenues): se leen como trazo.
+    // Ronda 5 (sensación, alto): el tamaño sube con la distancia recorrida (0,1 m más 8 mm por metro), para que los puntos
+    // lejanos sigan ocupando varios píxeles y la línea se lea hasta el final.
     function trazo(origen, punto) {
-      const t = ahoraSector(), az = azarCombate(t, 2), d = punto.clone().sub(origen);
+      const t = ahoraSector(), az = azarCombate(t, 2), d = punto.clone().sub(origen), largo = d.length();
       for (let i = 0; i < 40; i++) {
-        parte(origen.clone().addScaledVector(d, (i + 0.5) / 40), v3(), 0.12, t, az, { tipo: FX_TIPO.disco, tam: 0.1, crece: 1, banderas: FX_BANDERA.minimo, c: lin(0xffe9b8, 0.95) });
+        const f = (i + 0.5) / 40;
+        parte(origen.clone().addScaledVector(d, f), v3(), 0.12, t, az, { tipo: FX_TIPO.disco, tam: 0.1 + 0.008 * largo * f, crece: 1, banderas: FX_BANDERA.minimo, c: lin(0xffe9b8, 0.95) });
       }
     }
     // Impacto (escala 0,5 para los perdigones): chispas con rampa que rebotan, humo corto, luz de post y calca.
@@ -4773,7 +4782,10 @@
       luzPost(punto, radio * 1.2, color, 0.22, t, az);
       for (let i = 0; i < 18; i++) {
         const v = new THREE.Vector3(az() - 0.5, 0.3 + az(), az() - 0.5).normalize().multiplyScalar(3 + 5 * az());
-        parte(punto, v, 0.5 + 0.6 * az(), t, az, { tipo: FX_TIPO.esquirla, tam: 0.07 + 0.06 * az(), g: 9.8, banderas: FX_BANDERA.rebote, c: lin(i % 3 ? color : 0xffffff, 0.8) });
+        // Ronda 5 (arte, bajo): esquirlas de tamaños y tonos distintos (no todas iguales y pálidas): un tercio pálido, un
+        // tercio del color y un tercio oscuro (escoria); una de cada cuatro, mayor.
+        const mayor = i % 4 === 0 ? 1.6 : 1, tono = i % 3 === 0 ? 0xe9eef2 : i % 3 === 1 ? color : 0x3a3e44;
+        parte(punto, v, 0.5 + 0.6 * az(), t, az, { tipo: FX_TIPO.esquirla, tam: (0.05 + 0.1 * az()) * mayor, g: 9.8, banderas: FX_BANDERA.rebote, c: lin(tono, 0.8) });
       }
       for (let i = 0; i < 8; i++) {
         const v = new THREE.Vector3((az() - 0.5) * 2, 0.5 + az(), (az() - 0.5) * 2);
@@ -4789,7 +4801,9 @@
       parte(punto, v3(), 0.12, t, az, { tipo: FX_TIPO.disco, tam: grande ? 0.5 : 0.35, crece: 2.5, banderas: FX_BANDERA.minimo, c: lin(0xffe2a8, 0.95) });
       for (let i = 0; i < (grande ? 22 : 14); i++) {
         const v = new THREE.Vector3(az() - 0.5, 0.6 + az(), az() - 0.5).normalize().multiplyScalar(1.5 + 4 * az());
-        parte(punto, v, 0.5 + 0.5 * az(), t, az, { tipo: FX_TIPO.esquirla, tam: 0.06 + 0.05 * az(), g: 9.8, banderas: FX_BANDERA.rebote, c: lin(i % 2 ? 0xb8c0c6 : 0xffb36b, 0.8) });
+        // Ronda 5 (arte, bajo): tamaños y tonos distintos: pálida, naranja o escoria oscura; una de cada cuatro, mayor.
+        const mayor = i % 4 === 0 ? 1.6 : 1, tono = i % 3 === 0 ? 0xb8c0c6 : i % 3 === 1 ? 0xffb36b : 0x3a3e44;
+        parte(punto, v, 0.5 + 0.5 * az(), t, az, { tipo: FX_TIPO.esquirla, tam: (0.05 + 0.05 * az()) * mayor, g: 9.8, banderas: FX_BANDERA.rebote, c: lin(tono, 0.8) });
       }
       for (let i = 0; i < 6; i++) {
         const v = new THREE.Vector3((az() - 0.5) * 1.5, 0.4 + az(), (az() - 0.5) * 1.5);
@@ -5319,6 +5333,7 @@
     };
     let aditivoSector = null;     // FOTO: clon de mats.aditivo con el factor de ADITIVO_FOTO del sector montado
     let clavePintada = null, ultimoPintado = -Infinity;   // pintado bajo demanda en prueba (§3.6)
+    let cuadros = 0;   // fotogramas del bucle (ronda 5: el reloj de las pérdidas de contexto sin performance.now)
     let vallaPintado = null;                               // valla (fenceSync) del último pintado en prueba
     let reducirMovimiento = (function () {
       try { return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (err) { return false; }
@@ -5951,12 +5966,11 @@
     function alPerderContexto() {
       vallaPintado = null; clavePintada = null; descartarIntervalo = true;
       if (fx) { try { fx.perderContexto(); } catch (err) { /* sin contexto */ } }   // ronda 4 (b8)
-      const ahoraP = typeof performance !== "undefined" ? performance.now() : Date.now();
-      perdidasContexto.push(ahoraP); while (perdidasContexto.length > 2) perdidasContexto.shift();
+      perdidasContexto.push(cuadros); while (perdidasContexto.length > 2) perdidasContexto.shift();   // ronda 5: fotogramas, no reloj
     }
     function alRecuperarContexto() {
       vallaPintado = null; clavePintada = null; descartarIntervalo = true;
-      const enCadena = perdidasContexto.length >= 2 && perdidasContexto[1] - perdidasContexto[0] < 10000;
+      const enCadena = perdidasContexto.length >= 2 && perdidasContexto[1] - perdidasContexto[0] < 600;   // ≈ 10 s a 60 fps
       if (foto) { if (enCadena) fallaFoto(); else { try { foto.restaurado(); } catch (err) { fallaFoto(); } } }
     }
 
@@ -6775,7 +6789,8 @@
       sonidoDano();
     }
     function marcaDisparo(arma) { if (arma === "escopeta") marcas.cono = 0.25; sonidoDisparo(arma); }
-    const PULSO_TEXTO = "¡Pulso del Coloso! Sal del círculo rojo, centrado en ti";
+    // Ronda 5 (jugador, bajo): «centrado en ti» no dejaba claro que el círculo se fija donde estás al dar el aviso.
+    const PULSO_TEXTO = "¡Pulso del Coloso! Sal del círculo rojo, fijado donde estás";
     function construirMarcas() {
       // Ronda 2: se llama justo al crear el HUD, antes que sus textos: la capa queda debajo de los contadores, el sector y
       // el objetivo, que siguen legibles mientras el borde de daño está encendido.
@@ -6816,7 +6831,11 @@
         : DANO_MAX * Math.min(1, edad / DANO_SUBIDA) * Math.min(1, marcas.dano / DANO_BAJADA));
       el.cono.style.opacity = String(Math.min(1, marcas.cono / 0.25));
       const pulso = telegrafos.length > 0;
-      if (pulso !== marcas.pulso) { marcas.pulso = pulso; el.pulsoTexto.textContent = pulso ? PULSO_TEXTO : ""; }   // el cambio de texto es lo que se anuncia
+      if (pulso !== marcas.pulso) {
+        marcas.pulso = pulso; el.pulsoTexto.textContent = pulso ? PULSO_TEXTO : "";   // el cambio de texto es lo que se anuncia
+        // Ronda 5 (jugador, bajo): fundido de 0,2 s (sin destellos); con movimiento reducido, corte.
+        el.pulso.style.transition = reducirMovimiento ? "none" : "opacity .2s ease";
+      }
       el.pulso.style.opacity = pulso ? "1" : "0";
     }
 
@@ -6942,6 +6961,9 @@
         const tc = columnaEnSegmento(b.prev, b.pos);
         if (tc !== Infinity) b.pos.lerpVectors(b.prev, b.pos, tc);
         b.malla.position.copy(b.pos);
+        // Ronda 5 (jugador, bajo): de cerca, la bala se ve más pequeña (0,3× a 0,5 m del torso, 1× desde 4 m) para no
+        // tapar la mira ni el aviso. Solo la malla: la posición y el daño son los mismos.
+        b.malla.scale.setScalar(Math.min(1, Math.max(0.3, 0.3 + 0.7 * (b.pos.distanceTo(objetivo) - 0.5) / 3.5)));
         if (fx) fx.bala(b.pos, b.vel);   // tanda 3: estela por fotograma
         if (b.guiado) b.malla.quaternion.setFromUnitVectors(EJE_Z, dirBala.copy(b.vel).normalize());   // solo visual
         if (segmentoToca(b.prev, b.pos, objetivo, 0.55)) {
@@ -8229,9 +8251,12 @@
       };
     }
 
-    function step(n) {
+    // opciones.pintar (solo prueba, ronda 5): pide que el siguiente fotograma se pinte con este estado, sin esperar al
+    // intervalo de 1 s de pared del pintado bajo demanda. No cambia la lógica.
+    function step(n, opciones) {
       const cuenta = Number.isInteger(n) && n > 0 ? n : 0;
       for (let i = 0; i < cuenta && !terminado && !destruido; i++) avanzar(PASO);
+      if (opciones && opciones.pintar) { clavePintada = null; ultimoPintado = -Infinity; }
       return estado();
     }
 
@@ -8282,6 +8307,7 @@
 
     function bucle(ahora) {
       if (destruido) return;
+      cuadros++;
       const crudo = ultimoT === null ? 0 : ahora - ultimoT;
       const dt = Math.min(0.05, Math.max(0, crudo / 1000));
       ultimoT = ahora;
