@@ -433,8 +433,8 @@
     "@media (max-width:900px),(max-height:520px){.ceniza3d-dano{box-shadow:inset 0 0 40px 6px rgba(190,30,20,.7)}}",
     // Cono de la escopeta: trazo claro con contorno oscuro a cada lado, legible también sobre fondos claros.
     ".ceniza3d-cono{left:50%;top:50%;width:150px;height:150px;margin:-75px 0 0 -75px;box-sizing:border-box;border:2px dashed rgba(255,250,235,.95);border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.7),inset 0 0 0 1px rgba(0,0,0,.7)}",
-    // Abajo y centrado (encima del anillo del suelo): no tapa al Coloso, ni sus cuernos ni la visera. Fondo opaco: el texto
-    // cumple 4,5:1 también sobre blanco.
+    // Abajo y centrado (encima del anillo del suelo): no tapa al Coloso, ni sus cuernos ni la visera. Fondo negro al 72 %: el
+    // texto cumple 4,5:1 también sobre blanco.
     ".ceniza3d-pulso{left:50%;bottom:24%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);box-sizing:border-box;display:flex;align-items:center;gap:10px;padding:6px 10px;text-align:center;font-size:15px;font-weight:700;color:#ffd0c8;background:rgba(0,0,0,.72);text-shadow:0 0 3px #000}",
     // Tanda 3 (legibilidad): radar de 44 px, un esquema sin escala del círculo de peligro (3,5 m) con el jugador en el centro.
     // El borde claro y el punto blanco lo separan del fondo oscuro. No es una vista a escala del suelo.
@@ -2466,7 +2466,7 @@
   }
   function fbmPunto(x, y) { return 0.5 + 0.25 * Math.sin(x * 1.7 + Math.sin(y * 1.3) * 2) * Math.sin(y * 1.9 + Math.sin(x * 0.7) * 2) + 0.15 * Math.sin(x * 4.1 - y * 3.3); }
   // Empaqueta det y alt (Float32 0–1, N×N) en RGBA8: R det, GB normal por Sobel (escala s, wow §8: 12,3 a 512), A AO de cavidad.
-  // Generador por franjas de `filas` filas (ronda 1, A5): fuera de prueba se reparte en trozos de ≤ 6 ms (materia.sector);
+  // Generador por franjas de `filas` filas (ronda 1, A5): fuera de prueba se reparte en trozos de 8 franjas (correrPorFranjas, sin presupuesto de tiempo);
   // empaquetarCapa lo corre entero de una vez. Sin módulo ni Math.hypot en el bucle interior (el coste estaba ahí).
   function* empaquetarFranjas(det, alt, N, salida, desfase, filas) {
     const s = 12.3 * N / 512, media = new Float32Array(N * N), r = Math.max(2, Math.round(N / 64)), inv = 1 / (2 * r + 1);
@@ -2766,7 +2766,7 @@
             listo();
             return;
           }
-          // Fuera de prueba (ronda 1, A5): por franjas de ≤ 6 ms y fundido A/B de 0,6 s (materia.actualizar).
+          // Fuera de prueba (ronda 1, A5; ronda 5: trozos de 8 franjas, sin presupuesto de tiempo) y fundido A/B de 0,6 s (materia.actualizar).
           const caja = {};
           correrPorFranjas(armarFranjas(N, fuentes, caja), function () { return g === gen && !!actual; }, function () {
             const nuevo = nuevoArray(caja.datos, N);
@@ -4184,6 +4184,7 @@
   function crearFx(renderer, opc) {
     const recursos = [];
     const ctx = opc.ctx;
+    const ranuraDestello = opc.ranuraDestello;   // ronda 2: la ranura global la lleva el juego (la usa también la vista)
     const escena = new THREE.Scene();
     const tRuido = texturaRuidoFx(); recursos.push(tRuido);
     const prof0 = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); prof0.needsUpdate = true; recursos.push(prof0);
@@ -4742,20 +4743,16 @@
     // arma, luz del impacto, luz y disco de la explosión, de la muerte y de la llegada) pide la misma ranura: como mucho uno
     // cada 0,38 s (cada 0,6 s con movimiento reducido), o sea, no más de 3 en ningún segundo (WCAG 2.3.1). El plasma apuntado
     // al suelo daba 7 en un segundo. Un destello que no obtiene la ranura no sale; el resto del efecto sí.
-    const DESTELLO_MIN_S = 0.38, DESTELLO_MIN_REDUCIDO_S = 0.6;
-    let ultimoDestello = -Infinity, destelloTiro = true;   // destelloTiro: el último disparo obtuvo la ranura (luz de boca e impacto)
-    function ranuraDestello(t) {
-      const separacion = t - ultimoDestello;
-      if (separacion < 0 || separacion >= (reducirFx() ? DESTELLO_MIN_REDUCIDO_S : DESTELLO_MIN_S)) { ultimoDestello = t; return true; }
-      return false;
-    }
+    // Ronda 2 (legibilidad, alto): la ranura vive fuera de crearFx (ranuraDestello, junto a ctxFx) para que la usen también
+    // los efectos de la vista, con calidad baja incluida. Aquí se pide con ctx.tiempo() (tiempo absoluto).
+    let destelloTiro = true;   // destelloTiro: el último disparo obtuvo la ranura (luz de boca e impacto)
     // Disparo: destello de boca y luz de post, chispas hacia delante (más con la escopeta) y casquillo (no con el plasma).
     function disparo(origen, dir, arma) {
       const t = ahoraSector(), az = azarCombate(t, 1), plasma = arma === "plasma";
       const boca = origen.clone().addScaledVector(dir, 0.6), n = plasma ? 4 : arma === "escopeta" ? 9 : 5;
       // Ronda 1: el plasma no tiene destello de boca. Su destello es la explosión (si no, el de boca y el de la explosión,
       // a 0,1 s uno del otro, serían dos destellos por disparo).
-      destelloTiro = !plasma && ranuraDestello(t);
+      destelloTiro = !plasma && ranuraDestello(ctx.tiempo());
       if (destelloTiro) {
         luzPost(boca, arma === "escopeta" ? 1.4 : 0.8, plasma ? 0x6ff2ff : 0xffd39a, 0.12, t, az);
         // Ronda 4 (sensación, alto): destello de boca visible. Ronda 5 (sensación, alto): el destello está a 0,6 m de la cámara,
@@ -4787,9 +4784,10 @@
     function impacto(punto, normal, escala, sinCalca) {
       const t = ahoraSector(), az = azarCombate(t, 3), k = escala || 1, n = normal.clone().normalize();
       const p = punto.clone().addScaledVector(n, 0.04);
-      // Ronda 0 (legibilidad, bloqueante): las chispas del impacto del rifle salen del mismo punto y forman un grupo brillante
-      // de unos 2000 px (≈ 0,006 sr): van con el destello del tiro, como la luz. Los perdigones (k 0,5) siguen igual.
-      for (let i = 0; i < (k < 1 || destelloTiro ? Math.round(9 * k) : 0); i++) {
+      // Ronda 0 (legibilidad, bloqueante): las chispas del impacto salen del mismo punto y forman un grupo brillante de unos
+      // 2000 px (≈ 0,006 sr): van con el destello del tiro, como la luz. Ronda 2 (legibilidad, medio): también las de los
+      // perdigones (k 0,5), igual que su luz: solo en los tiros con destello, o sea, dentro de la ranura global.
+      for (let i = 0; i < (destelloTiro ? Math.round(9 * k) : 0); i++) {
         const v = n.clone().multiplyScalar(1.5 + 3 * az()).add(new THREE.Vector3((az() - 0.5) * 4, (az() - 0.5) * 4, (az() - 0.5) * 4));
         parte(p, v, 0.12 + 0.2 * az(), t, az, { tipo: FX_TIPO.chispa, tam: 0.045, g: 9.8, tau: 0.05, banderas: FX_BANDERA.rampa | FX_BANDERA.rebote, c: lin(0xffc27a, 0.95) });
       }
@@ -4805,8 +4803,8 @@
     // Explosión (plasma o pulso del Coloso): onda de choque, destello, esquirlas y humo. color: hex sRGB oscuro (no da bloom).
     // Ronda 1 (legibilidad, bloqueante): onda y luz forman un solo destello y piden la ranura global. Sin ranura salen solo
     // las esquirlas y el humo (oscuros o de poco brillo). Devuelve si obtuvo la ranura (la cúpula del plasma depende de ello).
-    function explosion(punto, radio, color) {
-      const t = ahoraSector(), az = azarCombate(t, 4), destello = ranuraDestello(t);
+    function explosion(punto, radio, color, ranura) {
+      const t = ahoraSector(), az = azarCombate(t, 4), destello = ranura === undefined ? ranuraDestello(ctx.tiempo()) : ranura;
       if (destello) {
         onda(punto, radio, 0.45, color);
         luzPost(punto, radio * 1.2, color, 0.22, t, az);
@@ -4825,12 +4823,12 @@
       return destello;
     }
     // Muerte de un enemigo: esquirlas de metal con brasas, humo, onda pequeña y luz de post (más en el élite).
-    function muerte(punto, tipo) {
+    function muerte(punto, tipo, ranura) {
       const t = ahoraSector(), az = azarCombate(t, 5), grande = tipo === "elite";
       onda(punto, grande ? 2.2 : 1.5, 0.35, 0xb35a2c);
       // Ronda 4 (arte, medio): destello de 0,12 s en el punto de la muerte. Dura lo que el primer fotograma y no tapa la vista.
       // Ronda 1 (legibilidad, bloqueante): luz y disco son un solo destello y piden la ranura global (si no, no salen).
-      if (ranuraDestello(t)) {
+      if (ranura === undefined ? ranuraDestello(ctx.tiempo()) : ranura) {
         luzPost(punto, grande ? 2.0 : 1.4, 0xffb36b, 0.12, t, az);
         parte(punto, v3(), 0.12, t, az, { tipo: FX_TIPO.disco, tam: grande ? 0.5 : 0.35, crece: 2.5, banderas: FX_BANDERA.minimo, c: lin(0xffe2a8, 0.95) });
       }
@@ -4874,7 +4872,7 @@
         const v = new THREE.Vector3((az() - 0.5) * 1.2, 0.2 + 0.5 * az(), (az() - 0.5) * 1.2);
         parte(punto, v, 1.2 + az(), t, az, { humo: true, tipo: FX_TIPO.humo, tam: 0.35, crece: 2.5, arr: 0.6, c: lin(0x9a948c, 0.8), alfa: 0.2 });
       }
-      if (ranuraDestello(t)) luzPost(punto, 0.9, 0x9fd8ff, 0.25, t, az);   // ronda 1: destello global (una llegada de oleada no suma diez)
+      if (ranuraDestello(ctx.tiempo())) luzPost(punto, 0.9, 0x9fd8ff, 0.25, t, az);   // ronda 1: destello global (una llegada de oleada no suma diez)
     }
 
     // ---- fx.paso (al final de avanzar): solo lee. Muertes, plasmas que estallan y escopetazos agitan las lámparas de S2
@@ -5361,6 +5359,17 @@
     // Tanda 2 (wow §3.3): motor de partículas y atmósfera. Solo existe con FOTO (alta); en baja, tras una bajada y en
     // node es null. Lee el estado por ctxFx (solo lectura) y nunca llama a rng().
     let fx = null;
+    // Ronda 2 (legibilidad, bloqueante): ranura global de los destellos de combate, para el motor FX y para lo que la vista
+    // dibuja sin él (la calidad baja también). Todo destello pide la misma ranura: como mucho uno cada 0,38 s (cada 0,6 s
+    // con movimiento reducido), o sea, no más de 3 en ningún segundo (WCAG 2.3.1). Un destello que no obtiene la ranura no
+    // sale; el resto del efecto sí. Tiempo absoluto del juego (ctxFx.tiempo()): nunca reloj de pared.
+    const DESTELLO_MIN_S = 0.38, DESTELLO_MIN_REDUCIDO_S = 0.6;
+    let ultimoDestello = -Infinity;
+    function ranuraDestello(t) {
+      const separacion = t - ultimoDestello;
+      if (separacion < 0 || separacion >= (reducirMovimiento ? DESTELLO_MIN_REDUCIDO_S : DESTELLO_MIN_S)) { ultimoDestello = t; return true; }
+      return false;
+    }
     const ctxFx = {
       tiempo: function () { return tiempo + remateT; }, enemigos: function () { return enemigos; }, plasmas: function () { return plasmas; },
       municion: function () { return municion; }, jugador: function () { return jugador; }, coloso: function () { return coloso; },
@@ -6005,7 +6014,9 @@
     }
     function alRecuperarContexto() {
       vallaPintado = null; clavePintada = null; descartarIntervalo = true;
-      const enCadena = perdidasContexto.length >= 2 && perdidasContexto[1] - perdidasContexto[0] < 600;   // ≈ 10 s a 60 fps
+      // Fotogramas, no reloj: con la pestaña oculta no avanzan y una recuperación al volver cuenta como cadena (la ruta
+      // directa, que es la más segura). ≈ 10 s a 60 fps.
+      const enCadena = perdidasContexto.length >= 2 && perdidasContexto[1] - perdidasContexto[0] < 600;
       if (foto) { if (enCadena) fallaFoto(); else { try { foto.restaurado(); } catch (err) { fallaFoto(); } } }
     }
 
@@ -6147,7 +6158,7 @@
       // estado de luces, y con él la clave de programa de sus materiales, es el mismo que en la pasada principal.
       if (foto) {
         try {
-          fx = crearFx(renderer, { reducir: function () { return reducirMovimiento; }, ctx: ctxFx });
+          fx = crearFx(renderer, { reducir: function () { return reducirMovimiento; }, ctx: ctxFx, ranuraDestello: ranuraDestello });
           if (nivelEscalon >= 1) fx.escalon(1);
           [luzHemi, luzSol, luzRelleno].forEach(function (l) { l.layers.enable(2); });
         } catch (err) { liberarFx(); }   // ronda 2 (b7): si falla escalon o lo de después, libera fx. Ronda 3 (b9): si falla
@@ -6680,8 +6691,10 @@
       derrotados += 1;
       if (Object.prototype.hasOwnProperty.call(bajasPorArma, arma)) bajasPorArma[arma] += 1;
       const x = e.grupo.position.x, z = e.grupo.position.z;
-      efectoEsfera(e.grupo.position.clone(), 0xffb36b, 1.4, 0.35);
-      if (fx) fx.muerte(e.grupo.position, e.tipo);   // tanda 3: solo visual
+      // Ronda 2 (legibilidad, alto): la esfera naranja de la muerte es un destello más: pide la ranura global.
+      const destello = ranuraDestello(ctxFx.tiempo());
+      if (destello) efectoEsfera(e.grupo.position.clone(), 0xffb36b, 1.4, 0.35);
+      if (fx) fx.muerte(e.grupo.position, e.tipo, destello);   // tanda 3: solo visual
       sonidoMuerte(e.tipo);
       desmontar(e.grupo);
       ganarXP(e.xp, e.tipo);
@@ -6915,7 +6928,7 @@
       malla.scale.setScalar(radio);
       escenario.add(malla);
       // m0: mínimo factor de atenuación cerca de la cámara (el fuego naranja, el que tapaba, se atenúa más).
-      efectos.push({ obj: malla, t: dur, dur: dur, radio: radio, mat: mat, op0: op0, fuego: fuego, m0: tenue ? 0.15 : fuego ? (naranja ? 0.22 : 0.35) : 0.25 });
+      efectos.push({ obj: malla, t: dur, dur: dur, radio: radio, mat: mat, op0: op0, fuego: fuego, rampa: !!tenue, m0: tenue ? 0.15 : fuego ? (naranja ? 0.22 : 0.35) : 0.25 });
     }
 
     // FOTO (ronda 1, A1; §2.7): cuanto más cerca está la cámara de la superficie de una esfera, menos opaca (factor de
@@ -6926,7 +6939,7 @@
         const d = camara.position.distanceTo(f.obj.position) - f.obj.scale.x;
         // El fuego (sin HDR) no puede blanquear: se atenúa menos de cerca (ronda 2, M1; ronda 1: el naranja, m0 0,35).
         const m0 = f.m0, cerca = d <= 0 ? m0 : m0 + (1 - m0) * suave(0.8, 2.5, d);
-        f.mat.opacity = f.op0 * (Math.max(0, f.t) / f.dur) * cerca;
+        f.mat.opacity = f.op0 * (Math.max(0, f.t) / f.dur) * cerca * (f.rampa ? Math.min(1, (f.dur - f.t) / 0.1) : 1);
       }
     }
 
@@ -6953,8 +6966,16 @@
         f.t -= dt;
         if (f.mat) {
           const k = Math.max(0, f.t) / f.dur;
-          f.mat.opacity = (f.op0 || 0.8) * k;
-          f.obj.scale.setScalar(f.radio * (1 + (1 - k) * 0.6));
+          if (f.rampa) {
+            // Ronda 2 (legibilidad, alto): la cúpula del plasma entra en 0,1 s y se encoge en sus últimos 0,25 s. Antes
+            // aparecía a pleno alfa y desaparecía de golpe con su tamaño máximo: dos destellos fuera de la ranura.
+            const entra = Math.min(1, (f.dur - f.t) / 0.1);
+            f.mat.opacity = (f.op0 || 0.8) * k * entra;
+            f.obj.scale.setScalar(f.radio * entra * Math.min(1, Math.max(0, f.t) / 0.25));
+          } else {
+            f.mat.opacity = (f.op0 || 0.8) * k;
+            f.obj.scale.setScalar(f.radio * (1 + (1 - k) * 0.6));
+          }
         }
         if (f.t <= 0) {
           desmontar(f.obj);
@@ -7035,14 +7056,18 @@
       // Tanda 3 (ronda 2, legibilidad): el anillo rojo tapaba el borde del contorno y, sobre el hielo claro, el aviso no
       // llegaba a 3:1. Dos anillos oscuros pegados a los bordes de dentro (el límite de 3,5 m no cambia) dan el contraste.
       // Solo visual: no toca la posición ni el daño (eso sigue en actualizarTelegrafos).
-      const tinta = new THREE.MeshBasicMaterial({ color: 0x0d0a09, transparent: true, opacity: 0.92, depthWrite: false });
+      // Ronda 2 (legibilidad, medio): la tinta y el filete no escriben alfa de destino (alfa de origen 0, el de destino se
+      // conserva), así que no pintan sobre los cuerpos de la máscara de rayos.
+      const tinta = new THREE.MeshBasicMaterial({ color: 0x0d0a09, transparent: true, opacity: 0.92, depthWrite: false,
+        blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
       const borde = new THREE.Group();
       borde.add(new THREE.Mesh(new THREE.RingGeometry(3.4, 3.5, 56), tinta));
       borde.add(new THREE.Mesh(new THREE.RingGeometry(3.02, 3.1, 56), tinta));
       // Ronda 0 (legibilidad, alto): el aro rojo tenía casi la misma luminancia que el suelo claro (1,22:1) y se perdía en
       // la arena oscura. Dos filetes blancos sin niebla, por fuera (3,5–3,56 m) y por dentro (2,95–3,0 m), dan contraste
       // contra el hielo y contra la arena sin depender del tono rojo (WCAG 1.4.11). Solo visual.
-      const filete = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthWrite: false, fog: false });
+      const filete = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthWrite: false, fog: false,
+        blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
       borde.add(new THREE.Mesh(new THREE.RingGeometry(3.5, 3.56, 56), filete));
       borde.add(new THREE.Mesh(new THREE.RingGeometry(2.95, 3.0, 56), filete));
       borde.rotation.x = -Math.PI / 2;
@@ -7061,8 +7086,10 @@
         if (t.t <= 0) {
           t.hecho = true;
           if (Math.hypot(jugador.pos.x - t.x, jugador.pos.z - t.z) <= 3.5) daniarJugador(30);
-          efectoEsfera(new THREE.Vector3(t.x, 0.8, t.z), 0xff3b2e, 3.5, 0.5);
-          if (fx) fx.explosion(new THREE.Vector3(t.x, 0.05, t.z), 3.5, 0xb8382c);   // tanda 3: onda del pulso
+          // Ronda 2 (legibilidad, alto): la esfera roja del estallido pide la misma ranura que su onda y su luz.
+          const destello = ranuraDestello(ctxFx.tiempo());
+          if (destello) efectoEsfera(new THREE.Vector3(t.x, 0.8, t.z), 0xff3b2e, 3.5, 0.5);
+          if (fx) fx.explosion(new THREE.Vector3(t.x, 0.05, t.z), 3.5, 0xb8382c, destello);   // tanda 3: onda del pulso
           sonidoEstallido(false);   // ronda 4: el estallido suena también sin daño
           desmontar(t.malla);
           desmontar(t.borde);
@@ -7106,7 +7133,8 @@
     function explotarPlasma(punto, imp, p) {
       // tanda 3: solo visual. Ronda 1: la cúpula del área va con el destello de la explosión (sin ranura, no sale). Sin
       // motor FX (calidad baja) sale como en la base.
-      const destello = fx ? fx.explosion(punto, ARMAS.plasma.radioArea, 0x5ec8d6) : true;
+      const destello = ranuraDestello(ctxFx.tiempo());   // ronda 2: también sin motor FX (calidad baja)
+      if (fx) fx.explosion(punto, ARMAS.plasma.radioArea, 0x5ec8d6, destello);
       sonidoImpacto("plasma");
       const A = ARMAS.plasma;
       const mult = 1 + bonos.dano / 100;
@@ -7161,7 +7189,7 @@
           explotarPlasma(p.pos, imp, p);
           p.muerto = true;
         } else if (tc !== Infinity) {
-          efectoEsfera(p.pos.clone(), 0x6ff2ff, 0.6, 0.25);
+          if (ranuraDestello(ctxFx.tiempo())) efectoEsfera(p.pos.clone(), 0x6ff2ff, 0.6, 0.25);   // ronda 2: con la ranura
           p.muerto = true;
         } else if (suelo || p.vida <= UMBRAL_FOTOGRAMA) {
           // Explota con área al tocar el suelo o al agotar su alcance.
@@ -7171,7 +7199,11 @@
           p.malla.position.copy(p.pos);
           // Ronda 1 (legibilidad, medio): la esfera de 0,2 m nace a 0,6 m de la cámara y tapaba la mira (≈ 300 px). Solo
           // visual: se encoge hasta 0,2× cerca de la cámara y recupera el tamaño a 2 m. No cambia la posición ni el daño.
-          if (camara) p.malla.scale.setScalar(0.2 + 0.8 * suave(0.5, 2.0, camara.position.distanceTo(p.pos)));
+          // Ronda 2 (legibilidad, bloqueante): la bala aparecía de golpe a pleno brillo (luz de la mira). Ahora su tamaño crece
+          // con el cuadrado del tiempo durante 0,1 s (casi nada al nacer): cada fotograma cubre poco más que el anterior y no
+          // pasa del umbral de WCAG 2.3.1 (medido: solo la explosión cuenta). Solo la malla: posición, velocidad y daño no cambian.
+          const edad = ARMAS.plasma.alcance / ARMAS.plasma.velocidad - p.vida;
+          if (camara) p.malla.scale.setScalar((0.2 + 0.8 * suave(0.5, 2.0, camara.position.distanceTo(p.pos))) * Math.max(0.02, Math.pow(Math.min(1, edad / 0.1), 2)));
         }
         if (p.muerto) escenario.remove(p.malla);
       }
