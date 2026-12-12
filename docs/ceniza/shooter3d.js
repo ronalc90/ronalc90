@@ -4733,16 +4733,28 @@
       const v = der.clone().multiplyScalar(1.6 + az()).add(new THREE.Vector3(0, 1.8 + az(), 0));
       parte(p, v, 1.1, t, az, { tipo: FX_TIPO.esquirla, tam: 0.035, g: 9.8, banderas: FX_BANDERA.rebote, c: lin(0xd7b46a, 0.8) });
     }
+    // Ronda 0 (legibilidad, bloqueante): el destello de boca y la luz del impacto se repetían en cada tiro del rifle (cada
+    // 0,2 s, 5 por segundo), por encima del umbral de WCAG 2.3.1 (más de 3 destellos por segundo con área y salto de
+    // luminancia grandes). Ahora, como mucho uno cada 0,38 s: con el rifle, en uno de cada dos tiros (2,5 por segundo). El
+    // trazador, el casquillo, el humo y la calca siguen en cada tiro. Tiempo de simulación (sin reloj de pared); igual con
+    // movimiento reducido.
+    const DESTELLO_MIN_S = 0.38;
+    let ultimoDestello = -Infinity, destelloTiro = true;   // destelloTiro: este tiro lleva luz de boca e impacto (rifle)
     // Disparo: destello de boca y luz de post, chispas hacia delante (más con la escopeta) y casquillo (no con el plasma).
     function disparo(origen, dir, arma) {
       const t = ahoraSector(), az = azarCombate(t, 1), plasma = arma === "plasma";
       const boca = origen.clone().addScaledVector(dir, 0.6), n = plasma ? 4 : arma === "escopeta" ? 9 : 5;
-      luzPost(boca, arma === "escopeta" ? 1.4 : 0.8, plasma ? 0x6ff2ff : 0xffd39a, 0.12, t, az);
-      // Ronda 4 (sensación, alto): destello de boca visible. Ronda 5 (sensación, alto): el destello está a 0,6 m de la cámara,
-      // dentro del desvanecimiento de cerca (0,8 m), y se pintaba con alfa 0. Ahora va con la bandera cerca, dura 0,1 s y
-      // es algo mayor.
-      parte(boca, v3(), 0.1, t, az, { tipo: FX_TIPO.disco, tam: plasma ? 0.07 : arma === "escopeta" ? 0.1 : 0.065, crece: 1.6, banderas: FX_BANDERA.minimo | FX_BANDERA.cerca, c: lin(plasma ? 0xc8fbff : 0xfff1d0, 1) });
-      for (let i = 0; i < n; i++) {
+      destelloTiro = t - ultimoDestello < 0 || t - ultimoDestello >= DESTELLO_MIN_S;
+      if (destelloTiro) {
+        ultimoDestello = t;
+        luzPost(boca, arma === "escopeta" ? 1.4 : 0.8, plasma ? 0x6ff2ff : 0xffd39a, 0.12, t, az);
+        // Ronda 4 (sensación, alto): destello de boca visible. Ronda 5 (sensación, alto): el destello está a 0,6 m de la cámara,
+        // dentro del desvanecimiento de cerca (0,8 m), y se pintaba con alfa 0. Ahora va con la bandera cerca, dura 0,1 s y
+        // es algo mayor.
+        parte(boca, v3(), 0.1, t, az, { tipo: FX_TIPO.disco, tam: plasma ? 0.07 : arma === "escopeta" ? 0.1 : 0.065, crece: 1.6, banderas: FX_BANDERA.minimo | FX_BANDERA.cerca, c: lin(plasma ? 0xc8fbff : 0xfff1d0, 1) });
+      }
+      // Ronda 0 (legibilidad): las chispas de boca (cabeza blanca con rampa) son parte del mismo destello: solo en los tiros con destello.
+      for (let i = 0; i < (destelloTiro ? n : 0); i++) {
         const v = dir.clone().multiplyScalar(3 + 4 * az()).add(new THREE.Vector3((az() - 0.5) * 2, (az() - 0.5) * 2, (az() - 0.5) * 2));
         parte(boca, v, 0.1 + 0.12 * az(), t, az, { tipo: FX_TIPO.chispa, tam: 0.05, g: 6, tau: 0.05, banderas: FX_BANDERA.rampa, c: lin(plasma ? 0x6ff2ff : 0xffc27a, 0.95) });
       }
@@ -4760,20 +4772,24 @@
       }
     }
     // Impacto (escala 0,5 para los perdigones): chispas con rampa que rebotan, humo corto, luz de post y calca.
-    // sobreEnemigo (tanda 3, legibilidad): no se pone calca de hollín sobre un enemigo o el Coloso; su silueta oscura quedaba
-    // tapada. Las chispas, el humo y la luz siguen igual.
-    function impacto(punto, normal, escala, sobreEnemigo) {
+    // sinCalca (tanda 3, legibilidad: enemigo o Coloso; ronda 0: fallo en el aire): no se pone calca de hollín, que quedaría
+    // tapando una silueta oscura o flotando en el aire. Las chispas, el humo y la luz siguen igual.
+    function impacto(punto, normal, escala, sinCalca) {
       const t = ahoraSector(), az = azarCombate(t, 3), k = escala || 1, n = normal.clone().normalize();
       const p = punto.clone().addScaledVector(n, 0.04);
-      for (let i = 0; i < Math.round(9 * k); i++) {
+      // Ronda 0 (legibilidad, bloqueante): las chispas del impacto del rifle salen del mismo punto y forman un grupo brillante
+      // de unos 2000 px (≈ 0,006 sr): van con el destello del tiro, como la luz. Los perdigones (k 0,5) siguen igual.
+      for (let i = 0; i < (k < 1 || destelloTiro ? Math.round(9 * k) : 0); i++) {
         const v = n.clone().multiplyScalar(1.5 + 3 * az()).add(new THREE.Vector3((az() - 0.5) * 4, (az() - 0.5) * 4, (az() - 0.5) * 4));
         parte(p, v, 0.12 + 0.2 * az(), t, az, { tipo: FX_TIPO.chispa, tam: 0.045, g: 9.8, tau: 0.05, banderas: FX_BANDERA.rampa | FX_BANDERA.rebote, c: lin(0xffc27a, 0.95) });
       }
       parte(p, n.clone().multiplyScalar(0.6), 1.0 + 0.6 * az(), t, az, { humo: true, tipo: FX_TIPO.humo, tam: 0.16 + 0.08 * az(), crece: 4, arr: 1.2, c: lin(0x9a948c, 0.8), alfa: 0.22 });
-      luzPost(p, 0.5 * k + 0.2, 0xffc27a, 0.06, t, az);
+      // Ronda 0 (legibilidad, bloqueante): la luz del impacto del rifle (0,7 m) es otro destello por tiro; va con el del
+      // destello de boca. Los perdigones (k 0,5) siguen igual: uno por tiro de escopeta.
+      if (k < 1 || destelloTiro) luzPost(p, 0.5 * k + 0.2, 0xffc27a, 0.06, t, az);
       // Calca solo de los disparos de una bala (rifle): cada perdigón de la escopeta (k 0,5) crearía una malla
       // nueva. Va desde el punto desplazado, como las chispas, para no pelearse con el suelo o la pared.
-      if (k >= 1 && !sobreEnemigo) calca(p, n, 0.2 + 0.1 * az(), 0x2a2724);
+      if (k >= 1 && !sinCalca) calca(p, n, 0.2 + 0.1 * az(), 0x2a2724);
     }
     // Explosión (plasma o pulso del Coloso): onda de choque, destello, esquirlas y humo. color: hex sRGB oscuro (no da bloom).
     function explosion(punto, radio, color) {
@@ -7001,6 +7017,12 @@
       const borde = new THREE.Group();
       borde.add(new THREE.Mesh(new THREE.RingGeometry(3.4, 3.5, 56), tinta));
       borde.add(new THREE.Mesh(new THREE.RingGeometry(3.02, 3.1, 56), tinta));
+      // Ronda 0 (legibilidad, alto): el aro rojo tenía casi la misma luminancia que el suelo claro (1,22:1) y se perdía en
+      // la arena oscura. Dos filetes blancos sin niebla, por fuera (3,5–3,56 m) y por dentro (2,95–3,0 m), dan contraste
+      // contra el hielo y contra la arena sin depender del tono rojo (WCAG 1.4.11). Solo visual.
+      const filete = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthWrite: false, fog: false });
+      borde.add(new THREE.Mesh(new THREE.RingGeometry(3.5, 3.56, 56), filete));
+      borde.add(new THREE.Mesh(new THREE.RingGeometry(2.95, 3.0, 56), filete));
       borde.rotation.x = -Math.PI / 2;
       borde.position.set(x, 0.055, z);
       escenario.add(borde);
@@ -7487,14 +7509,17 @@
       luzSol.color.lerp(colorClave.setHex(CLAVE_FASE[c.fase]), Math.min(1, dt / 2));
     }
 
-    // Remate (ronda 4, sensación alto): la victoria ya no corta en seco. Durante REMATE_S segundos de reloj del bucle el
-    // Coloso estalla en su sitio (onda, esquirlas y estallido sonoro); el velo y el panel esperan a que acabe, y entonces
-    // el Coloso desaparece. Solo visual: la partida queda terminada igual (resultado, XP y callbacks).
-    const REMATE_S = 1.6;
+    // Remate (ronda 4, sensación alto; ronda 0, sensación alto): la victoria ya no corta en seco. Durante REMATE_S segundos de
+    // reloj del bucle el Coloso estalla en su sitio (onda, esquirlas y estallido sonoro). En los últimos REMATE_CAIDA_S se
+    // desploma: se hunde y se aplasta hacia el suelo. Solo entonces desaparece, y el velo del panel se funde en 0,4 s en
+    // lugar de aparecer de golpe. Solo visual: la partida queda terminada igual (resultado, XP y callbacks).
+    const REMATE_S = 2.2, REMATE_CAIDA_S = 0.7;
+    let remateY0 = 0;
     function victoria() {
       if (!coloso || coloso.muerto) return;
       coloso.muerto = true;
       remateT = 0; remateDur = REMATE_S; remateHecho = false;
+      remateY0 = coloso.grupo.position.y;
       if (marcas.el && marcas.el.pulso) marcas.el.pulso.style.opacity = "0";   // el aviso de pulso no sigue tras la victoria (solo visual)
       const centro = coloso.grupo.position.clone();
       efectoEsfera(centro.clone(), 0xffd54a, 9, 1.4);
@@ -7508,13 +7533,27 @@
     function avanzarRemate(dt) {
       remateT += dt; remateDur -= dt;
       actualizarEfectos(dt);
+      // Caída: 0 hasta el último tramo, luego 0 → 1 (aplastado y hundido); cuadrática para que caiga con peso.
+      const caida = Math.min(1, Math.max(0, 1 - remateDur / REMATE_CAIDA_S));
+      if (coloso && coloso.grupo && caida > 0) {
+        coloso.grupo.scale.y = 1 - 0.8 * caida * caida;
+        coloso.grupo.position.y = remateY0 - 1.2 * caida * caida;
+      }
       if (remateDur <= 0) acabarRemate();
     }
     function acabarRemate() {
       remateDur = 0; remateHecho = true;
       if (coloso && coloso.grupo) coloso.grupo.visible = false;
       clavePintada = null;   // un último pintado sin el Coloso
-      if (hud && hud.pausa && terminado && resultado === "victoria") hud.pausa.style.display = "flex";
+      if (hud && hud.pausa && terminado && resultado === "victoria") {
+        hud.pausa.style.display = "flex";
+        if (!reducirMovimiento) {
+          hud.pausa.style.transition = "opacity .4s ease";
+          hud.pausa.style.opacity = "0";
+          void hud.pausa.offsetWidth;   // el navegador ve el 0 antes de pedir el 1 (fundido)
+          hud.pausa.style.opacity = "1";
+        }
+      }
     }
 
     // ---------------------------------------------------------------- sectores
@@ -7866,7 +7905,10 @@
         const tw = ((dir.x > 0 ? MEDIO_PASILLO : -MEDIO_PASILLO) - origen.x) / dir.x, yw = origen.y + dir.y * tw;
         if (tw > 0 && tw <= alcance && yw >= 0 && yw <= alturaMuro && (!mejor || tw < mejor.t)) mejor = { t: tw, n: new THREE.Vector3(dir.x > 0 ? -1 : 1, 0, 0) };
       }
+      // Ronda 0 (sensación, alto): un fallo sin superficie a la vista (al cielo o más allá del alcance) no daba señal en el
+      // mundo. Ahora el rayo acaba en una chispa sin calca (no hay superficie donde dejarla).
       if (mejor) fx.impacto(origen.clone().addScaledVector(dir, mejor.t), mejor.n, escala);
+      else fx.impacto(punto, dir.clone().multiplyScalar(-1), escala, true);
     }
     // Normal horizontal de la columna para la que para balas más cercana a p (el rayo acaba en su círculo).
     function normalColumnaEn(p) {
