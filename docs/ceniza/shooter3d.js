@@ -436,8 +436,8 @@
     // Abajo y centrado (encima del anillo del suelo): no tapa al Coloso, ni sus cuernos ni la visera. Fondo opaco: el texto
     // cumple 4,5:1 también sobre blanco.
     ".ceniza3d-pulso{left:50%;bottom:24%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);box-sizing:border-box;display:flex;align-items:center;gap:10px;padding:6px 10px;text-align:center;font-size:15px;font-weight:700;color:#ffd0c8;background:rgba(0,0,0,.72);text-shadow:0 0 3px #000}",
-    // Tanda 3 (legibilidad): esquema del círculo de peligro (3,5 m) con el jugador en el centro. Cubre el círculo que el
-    // suelo en pantalla no llega a mostrar; el borde claro y el punto blanco lo separan del fondo oscuro.
+    // Tanda 3 (legibilidad): radar de 44 px, un esquema sin escala del círculo de peligro (3,5 m) con el jugador en el centro.
+    // El borde claro y el punto blanco lo separan del fondo oscuro. No es una vista a escala del suelo.
     ".ceniza3d-pulso-texto{min-width:0}",
     ".ceniza3d-pulso-radar{position:relative;flex:0 0 auto;width:44px;height:44px;box-sizing:border-box;border:2px solid #ffd0c8;border-radius:50%;background:rgba(255,59,46,.55);box-shadow:0 0 0 1px #000}",
     ".ceniza3d-pulso-radar::after{content:\"\";position:absolute;left:50%;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;box-sizing:border-box;border-radius:50%;background:#fff;box-shadow:0 0 0 1px #000}",
@@ -4736,17 +4736,27 @@
     // Ronda 0 (legibilidad, bloqueante): el destello de boca y la luz del impacto se repetían en cada tiro del rifle (cada
     // 0,2 s, 5 por segundo), por encima del umbral de WCAG 2.3.1 (más de 3 destellos por segundo con área y salto de
     // luminancia grandes). Ahora, como mucho uno cada 0,38 s: con el rifle, en uno de cada dos tiros (2,5 por segundo). El
-    // trazador, el casquillo, el humo y la calca siguen en cada tiro. Tiempo de simulación (sin reloj de pared); igual con
-    // movimiento reducido.
-    const DESTELLO_MIN_S = 0.38;
-    let ultimoDestello = -Infinity, destelloTiro = true;   // destelloTiro: este tiro lleva luz de boca e impacto (rifle)
+    // trazador, el casquillo, el humo y la calca siguen en cada tiro. Tiempo de simulación (sin reloj de pared). Con movimiento
+    // reducido, la ranura es de 0,6 s (ronda 1).
+    // Ronda 1 (legibilidad, bloqueante): la ranura es global, no solo del rifle. Todo destello de combate (boca de cualquier
+    // arma, luz del impacto, luz y disco de la explosión, de la muerte y de la llegada) pide la misma ranura: como mucho uno
+    // cada 0,38 s (cada 0,6 s con movimiento reducido), o sea, no más de 3 en ningún segundo (WCAG 2.3.1). El plasma apuntado
+    // al suelo daba 7 en un segundo. Un destello que no obtiene la ranura no sale; el resto del efecto sí.
+    const DESTELLO_MIN_S = 0.38, DESTELLO_MIN_REDUCIDO_S = 0.6;
+    let ultimoDestello = -Infinity, destelloTiro = true;   // destelloTiro: el último disparo obtuvo la ranura (luz de boca e impacto)
+    function ranuraDestello(t) {
+      const separacion = t - ultimoDestello;
+      if (separacion < 0 || separacion >= (reducirFx() ? DESTELLO_MIN_REDUCIDO_S : DESTELLO_MIN_S)) { ultimoDestello = t; return true; }
+      return false;
+    }
     // Disparo: destello de boca y luz de post, chispas hacia delante (más con la escopeta) y casquillo (no con el plasma).
     function disparo(origen, dir, arma) {
       const t = ahoraSector(), az = azarCombate(t, 1), plasma = arma === "plasma";
       const boca = origen.clone().addScaledVector(dir, 0.6), n = plasma ? 4 : arma === "escopeta" ? 9 : 5;
-      destelloTiro = t - ultimoDestello < 0 || t - ultimoDestello >= DESTELLO_MIN_S;
+      // Ronda 1: el plasma no tiene destello de boca. Su destello es la explosión (si no, el de boca y el de la explosión,
+      // a 0,1 s uno del otro, serían dos destellos por disparo).
+      destelloTiro = !plasma && ranuraDestello(t);
       if (destelloTiro) {
-        ultimoDestello = t;
         luzPost(boca, arma === "escopeta" ? 1.4 : 0.8, plasma ? 0x6ff2ff : 0xffd39a, 0.12, t, az);
         // Ronda 4 (sensación, alto): destello de boca visible. Ronda 5 (sensación, alto): el destello está a 0,6 m de la cámara,
         // dentro del desvanecimiento de cerca (0,8 m), y se pintaba con alfa 0. Ahora va con la bandera cerca, dura 0,1 s y
@@ -4785,17 +4795,22 @@
       }
       parte(p, n.clone().multiplyScalar(0.6), 1.0 + 0.6 * az(), t, az, { humo: true, tipo: FX_TIPO.humo, tam: 0.16 + 0.08 * az(), crece: 4, arr: 1.2, c: lin(0x9a948c, 0.8), alfa: 0.22 });
       // Ronda 0 (legibilidad, bloqueante): la luz del impacto del rifle (0,7 m) es otro destello por tiro; va con el del
-      // destello de boca. Los perdigones (k 0,5) siguen igual: uno por tiro de escopeta.
-      if (k < 1 || destelloTiro) luzPost(p, 0.5 * k + 0.2, 0xffc27a, 0.06, t, az);
+      // destello de boca. Ronda 1: también la de los perdigones (cada uno de la escopeta llama aquí), con la misma ranura
+      // del disparo: todos los perdigones de un tiro son un solo destello.
+      if (destelloTiro) luzPost(p, 0.5 * k + 0.2, 0xffc27a, 0.06, t, az);
       // Calca solo de los disparos de una bala (rifle): cada perdigón de la escopeta (k 0,5) crearía una malla
       // nueva. Va desde el punto desplazado, como las chispas, para no pelearse con el suelo o la pared.
       if (k >= 1 && !sinCalca) calca(p, n, 0.2 + 0.1 * az(), 0x2a2724);
     }
     // Explosión (plasma o pulso del Coloso): onda de choque, destello, esquirlas y humo. color: hex sRGB oscuro (no da bloom).
+    // Ronda 1 (legibilidad, bloqueante): onda y luz forman un solo destello y piden la ranura global. Sin ranura salen solo
+    // las esquirlas y el humo (oscuros o de poco brillo). Devuelve si obtuvo la ranura (la cúpula del plasma depende de ello).
     function explosion(punto, radio, color) {
-      const t = ahoraSector(), az = azarCombate(t, 4);
-      onda(punto, radio, 0.45, color);
-      luzPost(punto, radio * 1.2, color, 0.22, t, az);
+      const t = ahoraSector(), az = azarCombate(t, 4), destello = ranuraDestello(t);
+      if (destello) {
+        onda(punto, radio, 0.45, color);
+        luzPost(punto, radio * 1.2, color, 0.22, t, az);
+      }
       for (let i = 0; i < 18; i++) {
         const v = new THREE.Vector3(az() - 0.5, 0.3 + az(), az() - 0.5).normalize().multiplyScalar(3 + 5 * az());
         // Ronda 5 (arte, bajo): esquirlas de tamaños y tonos distintos (no todas iguales y pálidas): un tercio pálido, un
@@ -4807,14 +4822,18 @@
         const v = new THREE.Vector3((az() - 0.5) * 2, 0.5 + az(), (az() - 0.5) * 2);
         parte(punto, v, 1.4 + az(), t, az, { humo: true, tipo: FX_TIPO.humo, tam: 0.5 + 0.3 * az(), crece: 3, arr: 0.8, c: lin(0x4a4f55, 0.9), alfa: 0.25 });
       }
+      return destello;
     }
     // Muerte de un enemigo: esquirlas de metal con brasas, humo, onda pequeña y luz de post (más en el élite).
     function muerte(punto, tipo) {
       const t = ahoraSector(), az = azarCombate(t, 5), grande = tipo === "elite";
       onda(punto, grande ? 2.2 : 1.5, 0.35, 0xb35a2c);
-      luzPost(punto, grande ? 2.0 : 1.4, 0xffb36b, 0.12, t, az);
       // Ronda 4 (arte, medio): destello de 0,12 s en el punto de la muerte. Dura lo que el primer fotograma y no tapa la vista.
-      parte(punto, v3(), 0.12, t, az, { tipo: FX_TIPO.disco, tam: grande ? 0.5 : 0.35, crece: 2.5, banderas: FX_BANDERA.minimo, c: lin(0xffe2a8, 0.95) });
+      // Ronda 1 (legibilidad, bloqueante): luz y disco son un solo destello y piden la ranura global (si no, no salen).
+      if (ranuraDestello(t)) {
+        luzPost(punto, grande ? 2.0 : 1.4, 0xffb36b, 0.12, t, az);
+        parte(punto, v3(), 0.12, t, az, { tipo: FX_TIPO.disco, tam: grande ? 0.5 : 0.35, crece: 2.5, banderas: FX_BANDERA.minimo, c: lin(0xffe2a8, 0.95) });
+      }
       for (let i = 0; i < (grande ? 22 : 14); i++) {
         const v = new THREE.Vector3(az() - 0.5, 0.6 + az(), az() - 0.5).normalize().multiplyScalar(1.5 + 4 * az());
         // Ronda 5 (arte, bajo): tamaños y tonos distintos: pálida, naranja o escoria oscura; una de cada cuatro, mayor.
@@ -4855,7 +4874,7 @@
         const v = new THREE.Vector3((az() - 0.5) * 1.2, 0.2 + 0.5 * az(), (az() - 0.5) * 1.2);
         parte(punto, v, 1.2 + az(), t, az, { humo: true, tipo: FX_TIPO.humo, tam: 0.35, crece: 2.5, arr: 0.6, c: lin(0x9a948c, 0.8), alfa: 0.2 });
       }
-      luzPost(punto, 0.9, 0x9fd8ff, 0.25, t, az);
+      if (ranuraDestello(t)) luzPost(punto, 0.9, 0x9fd8ff, 0.25, t, az);   // ronda 1: destello global (una llegada de oleada no suma diez)
     }
 
     // ---- fx.paso (al final de avanzar): solo lee. Muertes, plasmas que estallan y escopetazos agitan las lámparas de S2
@@ -6815,9 +6834,9 @@
         golpe: crearEl("div", "ceniza3d-marca ceniza3d-golpe", capa), dano: crearEl("div", "ceniza3d-marca ceniza3d-dano", capa),
         cono: crearEl("div", "ceniza3d-marca ceniza3d-cono", capa), pulso: crearEl("div", "ceniza3d-marca ceniza3d-pulso", capa),
       };
-      // Tanda 3 (legibilidad): el aviso del pulso lleva un esquema completo del círculo de 3,5 m (el suelo que se ve
-      // en pantalla corta el círculo por abajo). Solo muestra el círculo y al jugador en el centro; el texto va aparte
-      // para que el cambio de texto sea lo que se anuncia.
+      // Tanda 3 (legibilidad): el aviso del pulso lleva un radar de 44 px, un esquema sin escala del círculo de 3,5 m (el
+      // suelo que se ve en pantalla corta el círculo por abajo). Solo muestra el círculo y al jugador en el centro; el texto
+      // va aparte para que el cambio de texto sea lo que se anuncia.
       marcas.el.pulsoTexto = crearEl("span", "ceniza3d-pulso-texto", marcas.el.pulso);
       const radar = crearEl("span", "ceniza3d-pulso-radar", marcas.el.pulso); radar.setAttribute("aria-hidden", "true");
       // Región en vivo como el objetivo y los mensajes del HUD: el texto entra al empezar el aviso y sale al acabar.
@@ -6863,7 +6882,9 @@
     // Fuego con FOTO (ronda 2, M1): en lineal el naranja del lienzo se lavaba; un color más saturado da el mismo tono
     // (≈ 30°) y croma que la mezcla normal del lienzo sRGB. Igual con el cian del plasma.
     const FUEGO_FOTO = { 0xffb36b: 0xffa83c, 0x6ff2ff: 0x30e0ff };
-    function efectoEsfera(punto, color, radio, dur) {
+    // tenue (ronda 1, legibilidad, alto): la cúpula del área del plasma tapaba el centro de la vista (38 % del fotograma en
+    // el peor instante) y a un enemigo detrás. Con tenue baja a opacidad 0,2 y se atenúa más de cerca (0,15).
+    function efectoEsfera(punto, color, radio, dur, tenue) {
       const mat = matEfecto("esfera", { transparent: true, opacity: 0.8, depthWrite: false });
       mat.color.setHex(color);
       let op0 = 0.8;
@@ -6887,13 +6908,14 @@
         // encima. Va sin HDR: no pierde bloom. Las esferas de aviso grandes restan solo su opacidad (como antes).
         mat.blendSrcAlpha = THREE.ZeroFactor; mat.blendDstAlpha = fuego ? THREE.ZeroFactor : THREE.OneMinusSrcAlphaFactor;
       }
+      if (tenue) op0 = 0.2;
       mat.opacity = op0;
       const malla = new THREE.Mesh(geo.esfera, mat);
       malla.position.copy(punto);
       malla.scale.setScalar(radio);
       escenario.add(malla);
       // m0: mínimo factor de atenuación cerca de la cámara (el fuego naranja, el que tapaba, se atenúa más).
-      efectos.push({ obj: malla, t: dur, dur: dur, radio: radio, mat: mat, op0: op0, fuego: fuego, m0: fuego ? (naranja ? 0.22 : 0.35) : 0.25 });
+      efectos.push({ obj: malla, t: dur, dur: dur, radio: radio, mat: mat, op0: op0, fuego: fuego, m0: tenue ? 0.15 : fuego ? (naranja ? 0.22 : 0.35) : 0.25 });
     }
 
     // FOTO (ronda 1, A1; §2.7): cuanto más cerca está la cámara de la superficie de una esfera, menos opaca (factor de
@@ -7082,7 +7104,9 @@
     }
 
     function explotarPlasma(punto, imp, p) {
-      if (fx) fx.explosion(punto, ARMAS.plasma.radioArea, 0x5ec8d6);   // tanda 3: solo visual
+      // tanda 3: solo visual. Ronda 1: la cúpula del área va con el destello de la explosión (sin ranura, no sale). Sin
+      // motor FX (calidad baja) sale como en la base.
+      const destello = fx ? fx.explosion(punto, ARMAS.plasma.radioArea, 0x5ec8d6) : true;
       sonidoImpacto("plasma");
       const A = ARMAS.plasma;
       const mult = 1 + bonos.dano / 100;
@@ -7105,7 +7129,7 @@
         const parte = ventanaDelDisparo(p, imp) ? Object.assign({}, imp.parte, { activa: true }) : imp.parte;
         directoEnColoso = aplicarImpacto(imp.e, parte, A.dano * mult, "plasma") && imp.e === coloso;
       }
-      efectoEsfera(punto.clone(), 0x6ff2ff, A.radioArea, 0.35);
+      if (destello) efectoEsfera(punto.clone(), 0x6ff2ff, A.radioArea, 0.35, true);   // ronda 1: cúpula tenue, con el destello
       // Sobre el Coloso, el área toca como máximo AREA_PARTES_COLOSO partes contando el impacto directo: las
       // más cercanas al punto. Enemigos comunes: todos los que estén dentro del radio.
       let cupoColoso = AREA_PARTES_COLOSO - (directoEnColoso ? 1 : 0);
@@ -7145,6 +7169,9 @@
           p.muerto = true;
         } else {
           p.malla.position.copy(p.pos);
+          // Ronda 1 (legibilidad, medio): la esfera de 0,2 m nace a 0,6 m de la cámara y tapaba la mira (≈ 300 px). Solo
+          // visual: se encoge hasta 0,2× cerca de la cámara y recupera el tamaño a 2 m. No cambia la posición ni el daño.
+          if (camara) p.malla.scale.setScalar(0.2 + 0.8 * suave(0.5, 2.0, camara.position.distanceTo(p.pos)));
         }
         if (p.muerto) escenario.remove(p.malla);
       }
@@ -7534,7 +7561,8 @@
       remateT += dt; remateDur -= dt;
       actualizarEfectos(dt);
       // Caída: 0 hasta el último tramo, luego 0 → 1 (aplastado y hundido); cuadrática para que caiga con peso.
-      const caida = Math.min(1, Math.max(0, 1 - remateDur / REMATE_CAIDA_S));
+      // Ronda 1 (código, medio): con movimiento reducido no hay caída; el Coloso se queda en su sitio y solo se funde el velo.
+      const caida = reducirMovimiento ? 0 : Math.min(1, Math.max(0, 1 - remateDur / REMATE_CAIDA_S));
       if (coloso && coloso.grupo && caida > 0) {
         coloso.grupo.scale.y = 1 - 0.8 * caida * caida;
         coloso.grupo.position.y = remateY0 - 1.2 * caida * caida;
