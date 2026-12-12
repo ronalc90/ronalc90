@@ -86,7 +86,7 @@ test("el juego usa ventanaCalidad fuera de prueba, mide de pintado a pintado y a
   assert.ok(/ventanaCalidad\(ventana, ahora, crudo\)/.test(medir));
   assert.ok(!/< 200/.test(medir), "sin filtro de 200 ms");
   assert.ok(/if \(r\.caliente\) bajarYa = true;/.test(medir));
-  assert.ok(/if \(bajarYa\) \{ bajarYa = false; bajarEnCaliente\(\); \}/.test(texto));
+  assert.ok(/if \(bajarYa\) \{ bajarYa = false; bajarEnCaliente\(ahora\); \}/.test(texto));   // ronda 4: reloj del bucle
   const revisar = extraer(/function revisarCalidad\(\) \{[\s\S]*?\n    \}/);
   assert.ok(/!prueba && calidad === "alta"/.test(revisar) && /escalonCalidad\(nivelEscalon, ventana\.lentas\)/.test(revisar));
   assert.ok(/uDosEscalas\.value = 0/.test(revisar), "el escalón 1 apaga la segunda escala de la materia (b1)");

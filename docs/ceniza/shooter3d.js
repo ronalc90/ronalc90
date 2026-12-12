@@ -4732,18 +4732,22 @@
     function disparo(origen, dir, arma) {
       const t = ahoraSector(), az = azarCombate(t, 1), plasma = arma === "plasma";
       const boca = origen.clone().addScaledVector(dir, 0.6), n = plasma ? 4 : arma === "escopeta" ? 9 : 5;
-      luzPost(boca, arma === "escopeta" ? 1.4 : 0.8, plasma ? 0x6ff2ff : 0xffd39a, 0.08, t, az);
+      luzPost(boca, arma === "escopeta" ? 1.4 : 0.8, plasma ? 0x6ff2ff : 0xffd39a, 0.12, t, az);
+      // Ronda 4 (sensación, alto): destello de boca visible. Un disco brillante de 0,08 s en la punta del cañón, que crece al
+      // doble; antes solo había chispas de 0,04 m que se apagaban en 0,07 s y no se notaban en el encuadre.
+      parte(boca, v3(), 0.08, t, az, { tipo: FX_TIPO.disco, tam: plasma ? 0.06 : arma === "escopeta" ? 0.08 : 0.05, crece: 2, banderas: FX_BANDERA.minimo, c: lin(plasma ? 0xc8fbff : 0xfff1d0, 1) });
       for (let i = 0; i < n; i++) {
         const v = dir.clone().multiplyScalar(3 + 4 * az()).add(new THREE.Vector3((az() - 0.5) * 2, (az() - 0.5) * 2, (az() - 0.5) * 2));
-        parte(boca, v, 0.07 + 0.1 * az(), t, az, { tipo: FX_TIPO.chispa, tam: 0.04, g: 6, tau: 0.05, banderas: FX_BANDERA.rampa, c: lin(plasma ? 0x6ff2ff : 0xffc27a, 0.8) });
+        parte(boca, v, 0.1 + 0.12 * az(), t, az, { tipo: FX_TIPO.chispa, tam: 0.05, g: 6, tau: 0.05, banderas: FX_BANDERA.rampa, c: lin(plasma ? 0x6ff2ff : 0xffc27a, 0.95) });
       }
       if (!plasma) casquillo(origen, dir, az);
     }
-    // Trazador del rifle: puntos de luz repartidos por la línea (la línea del juego sigue igual); se apagan en 0,07 s.
+    // Trazador del rifle: puntos de luz repartidos por la línea (la línea del juego sigue igual); se apagan en 0,12 s.
+    // Ronda 4 (arte, medio): 40 puntos de 0,1 m (antes 24 de 0,08 m y 0,07 s, finos y tenues): se leen como trazo.
     function trazo(origen, punto) {
       const t = ahoraSector(), az = azarCombate(t, 2), d = punto.clone().sub(origen);
-      for (let i = 0; i < 24; i++) {
-        parte(origen.clone().addScaledVector(d, (i + 0.5) / 24), v3(), 0.07, t, az, { tipo: FX_TIPO.disco, tam: 0.08, crece: 1, banderas: FX_BANDERA.minimo, c: lin(0xffe2a8, 0.7) });
+      for (let i = 0; i < 40; i++) {
+        parte(origen.clone().addScaledVector(d, (i + 0.5) / 40), v3(), 0.12, t, az, { tipo: FX_TIPO.disco, tam: 0.1, crece: 1, banderas: FX_BANDERA.minimo, c: lin(0xffe9b8, 0.95) });
       }
     }
     // Impacto (escala 0,5 para los perdigones): chispas con rampa que rebotan, humo corto, luz de post y calca.
@@ -4754,7 +4758,7 @@
       const p = punto.clone().addScaledVector(n, 0.04);
       for (let i = 0; i < Math.round(9 * k); i++) {
         const v = n.clone().multiplyScalar(1.5 + 3 * az()).add(new THREE.Vector3((az() - 0.5) * 4, (az() - 0.5) * 4, (az() - 0.5) * 4));
-        parte(p, v, 0.12 + 0.2 * az(), t, az, { tipo: FX_TIPO.chispa, tam: 0.03, g: 9.8, tau: 0.05, banderas: FX_BANDERA.rampa | FX_BANDERA.rebote, c: lin(0xffc27a, 0.85) });
+        parte(p, v, 0.12 + 0.2 * az(), t, az, { tipo: FX_TIPO.chispa, tam: 0.045, g: 9.8, tau: 0.05, banderas: FX_BANDERA.rampa | FX_BANDERA.rebote, c: lin(0xffc27a, 0.95) });
       }
       parte(p, n.clone().multiplyScalar(0.6), 1.0 + 0.6 * az(), t, az, { humo: true, tipo: FX_TIPO.humo, tam: 0.16 + 0.08 * az(), crece: 4, arr: 1.2, c: lin(0x9a948c, 0.8), alfa: 0.22 });
       luzPost(p, 0.5 * k + 0.2, 0xffc27a, 0.06, t, az);
@@ -4781,6 +4785,8 @@
       const t = ahoraSector(), az = azarCombate(t, 5), grande = tipo === "elite";
       onda(punto, grande ? 2.2 : 1.5, 0.35, 0xb35a2c);
       luzPost(punto, grande ? 2.0 : 1.4, 0xffb36b, 0.12, t, az);
+      // Ronda 4 (arte, medio): destello de 0,12 s en el punto de la muerte. Dura lo que el primer fotograma y no tapa la vista.
+      parte(punto, v3(), 0.12, t, az, { tipo: FX_TIPO.disco, tam: grande ? 0.5 : 0.35, crece: 2.5, banderas: FX_BANDERA.minimo, c: lin(0xffe2a8, 0.95) });
       for (let i = 0; i < (grande ? 22 : 14); i++) {
         const v = new THREE.Vector3(az() - 0.5, 0.6 + az(), az() - 0.5).normalize().multiplyScalar(1.5 + 4 * az());
         parte(punto, v, 0.5 + 0.5 * az(), t, az, { tipo: FX_TIPO.esquirla, tam: 0.06 + 0.05 * az(), g: 9.8, banderas: FX_BANDERA.rebote, c: lin(i % 2 ? 0xb8c0c6 : 0xffb36b, 0.8) });
@@ -5264,6 +5270,9 @@
     let pausado = true;
     let haJugado = false;
     let terminado = false;
+    // Remate de la victoria (ronda 4): tiempo visual que suma al reloj de los efectos mientras el Coloso estalla. La partida
+    // ya está terminada; nada de esto entra en vista() ni estado().
+    let remateT = 0, remateDur = 0, remateHecho = true;
     // true mientras un gesto empezado sobre la capa de pausa no ha terminado (ver hud.pausa).
     let pausaPulsada = false;
     let resultado = null;
@@ -5304,7 +5313,7 @@
     // node es null. Lee el estado por ctxFx (solo lectura) y nunca llama a rng().
     let fx = null;
     const ctxFx = {
-      tiempo: function () { return tiempo; }, enemigos: function () { return enemigos; }, plasmas: function () { return plasmas; },
+      tiempo: function () { return tiempo + remateT; }, enemigos: function () { return enemigos; }, plasmas: function () { return plasmas; },
       municion: function () { return municion; }, jugador: function () { return jugador; }, coloso: function () { return coloso; },
       pickups: function () { return pickups; }, escena: function () { return escena; },
     };
@@ -5748,7 +5757,7 @@
       hud.botonContinuar.style.display = "none";
       hud.botonSalir.style.display = "none";
       if (hud.botonSonido) hud.botonSonido.style.display = "none";   // tanda 3 (legibilidad): sin salida, no queda un control suelto
-      hud.pausa.style.display = "flex";
+      hud.pausa.style.display = remateHecho ? "flex" : "none";   // victoria: el velo espera al remate (acabarRemate)
     }
 
     function poner(el, clave, valor) {
@@ -6727,6 +6736,12 @@
       const c = sonidoListo(); if (!c) return;
       tono(c, "sine", 110, 50, 0.25, 0.3); ruidoSonido(c, 0.12, 0.2, "lowpass", 600);
     }
+    // Estallido grande (pulso del Coloso, victoria): ruido grave y caída de tono. Suena aunque el jugador no reciba daño.
+    function sonidoEstallido(largo) {
+      const c = sonidoListo(); if (!c) return;
+      ruidoSonido(c, largo ? 0.9 : 0.45, 0.55, "lowpass", 900);
+      tono(c, "sine", 120, 35, largo ? 0.9 : 0.45, 0.4);
+    }
     function sonidoRecogida() {
       const c = sonidoListo(); if (!c) return;
       tono(c, "sine", 880, 1320, 0.12, 0.1);
@@ -6825,7 +6840,9 @@
       // Ronda 1 (legibilidad): la muerte de un enemigo cerca de la cámara (1,4 m) tapaba el suelo y el botiquín con un
       // naranja casi opaco. El fuego naranja baja a 0,45 y se atenúa más de cerca (m0 0,35); el cian del plasma no cambia.
       const naranja = fuego && color !== 0x6ff2ff;
-      if (foto) { if (fuego) { mat.color.copy(colorArte(FUEGO_FOTO[color] || color)); op0 = naranja ? 0.45 : 0.8; } else if (radio > 1) op0 = 0.4; else { mat.color.multiplyScalar(2); op0 = 0.6; } }
+      // Ronda 4 (arte y jugador, medio): el cian del plasma baja a 0,45 como el naranja. A 0,8 y con borde duro tapaba el ojo
+      // del Coloso en fase 2. El fuego se atenúa más de cerca (m0: 0,22 naranja, 0,35 cian).
+      if (foto) { if (fuego) { mat.color.copy(colorArte(FUEGO_FOTO[color] || color)); op0 = 0.45; } else if (radio > 1) op0 = 0.4; else { mat.color.multiplyScalar(2); op0 = 0.6; } }
       const sinBloom = !!foto && radio >= 3;
       mat.blending = sinBloom || fuego ? THREE.CustomBlending : THREE.NormalBlending;
       if (sinBloom || fuego) {
@@ -6841,7 +6858,7 @@
       malla.scale.setScalar(radio);
       escenario.add(malla);
       // m0: mínimo factor de atenuación cerca de la cámara (el fuego naranja, el que tapaba, se atenúa más).
-      efectos.push({ obj: malla, t: dur, dur: dur, radio: radio, mat: mat, op0: op0, fuego: fuego, m0: fuego && naranja ? 0.35 : (fuego ? 0.6 : 0.25) });
+      efectos.push({ obj: malla, t: dur, dur: dur, radio: radio, mat: mat, op0: op0, fuego: fuego, m0: fuego ? (naranja ? 0.22 : 0.35) : 0.25 });
     }
 
     // FOTO (ronda 1, A1; §2.7): cuanto más cerca está la cámara de la superficie de una esfera, menos opaca (factor de
@@ -6871,7 +6888,7 @@
       pos.needsUpdate = true;
       linea.geometry.boundingSphere = null;   // se recalcula con los puntos nuevos al dibujar
       escenario.add(linea);
-      efectos.push({ obj: linea, t: 0.06, dur: 0.06, radio: 0, mat: null, linea: true });
+      efectos.push({ obj: linea, t: 0.1, dur: 0.1, radio: 0, mat: null, linea: true });
     }
 
     function actualizarEfectos(dt) {
@@ -6980,6 +6997,7 @@
           if (Math.hypot(jugador.pos.x - t.x, jugador.pos.z - t.z) <= 3.5) daniarJugador(30);
           efectoEsfera(new THREE.Vector3(t.x, 0.8, t.z), 0xff3b2e, 3.5, 0.5);
           if (fx) fx.explosion(new THREE.Vector3(t.x, 0.05, t.z), 3.5, 0xb8382c);   // tanda 3: onda del pulso
+          sonidoEstallido(false);   // ronda 4: el estallido suena también sin daño
           desmontar(t.malla);
           desmontar(t.borde);
           matsLibres.anillo.push(t.malla.material);
@@ -7447,14 +7465,34 @@
       luzSol.color.lerp(colorClave.setHex(CLAVE_FASE[c.fase]), Math.min(1, dt / 2));
     }
 
+    // Remate (ronda 4, sensación alto): la victoria ya no corta en seco. Durante REMATE_S segundos de reloj del bucle el
+    // Coloso estalla en su sitio (onda, esquirlas y estallido sonoro); el velo y el panel esperan a que acabe, y entonces
+    // el Coloso desaparece. Solo visual: la partida queda terminada igual (resultado, XP y callbacks).
+    const REMATE_S = 1.6;
     function victoria() {
       if (!coloso || coloso.muerto) return;
       coloso.muerto = true;
-      efectoEsfera(coloso.grupo.position.clone(), 0xffd54a, 9, 1.4);
-      coloso.grupo.visible = false;
+      remateT = 0; remateDur = REMATE_S; remateHecho = false;
+      if (marcas.el && marcas.el.pulso) marcas.el.pulso.style.opacity = "0";   // el aviso de pulso no sigue tras la victoria (solo visual)
+      const centro = coloso.grupo.position.clone();
+      efectoEsfera(centro.clone(), 0xffd54a, 9, 1.4);
+      if (fx) fx.explosion(centro.clone(), 4.5, 0xb35a2c);   // antes de finalizar: podar() no la retira
+      sonidoEstallido(true);
       derrotados += 1;
       ganarXP(1000, "coloso");
       finalizar("victoria");
+    }
+    // Un paso del remate: solo el reloj de los efectos; la partida no avanza.
+    function avanzarRemate(dt) {
+      remateT += dt; remateDur -= dt;
+      actualizarEfectos(dt);
+      if (remateDur <= 0) acabarRemate();
+    }
+    function acabarRemate() {
+      remateDur = 0; remateHecho = true;
+      if (coloso && coloso.grupo) coloso.grupo.visible = false;
+      clavePintada = null;   // un último pintado sin el Coloso
+      if (hud && hud.pausa && terminado && resultado === "victoria") hud.pausa.style.display = "flex";
     }
 
     // ---------------------------------------------------------------- sectores
@@ -7589,10 +7627,10 @@
     // Ronda 3 (b11): si la ventana que manda bajar pasa de 300 ms por fotograma, no hay fundido (el último pintado de
     // FOTO costaría otro tanto, hasta 361 ms a DPR 2 con la CPU ×4). Ronda 3 (b2): si ese pintado falla a medias, el
     // destino vuelve al lienzo y se olvida el estado GL, como en fallaFoto.
-    function fundirBajada() {
+    function fundirBajada(ahora) {
       if (reducirMovimiento || medianaBajada > 300 || !canvas || !canvas.parentNode || typeof document === "undefined") return;
       try {
-        pintarFoto(performance.now());
+        pintarFoto(ahora);   // reloj del bucle (ronda 4): nada de performance.now en lo visual
         const c2 = document.createElement("canvas"); c2.width = canvas.width; c2.height = canvas.height;
         c2.getContext("2d").drawImage(canvas, 0, 0);
         c2.style.cssText = "position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;opacity:1;transition:opacity .3s linear";
@@ -7604,10 +7642,10 @@
       }
     }
 
-    function bajarEnCaliente() {
+    function bajarEnCaliente(ahora) {
       if (prueba || calidad !== "alta" || !renderer) return;
       calidad = "baja"; nivelEscalon = 2;
-      if (foto) { fundirBajada(); bajarFoto(); }
+      if (foto) { fundirBajada(ahora); bajarFoto(); }
       renderer.setPixelRatio(densidadPixeles()); ajustarTamano();
       ventana.ms.length = 0; ventana.t0 = null; ventana.lentas = 0; descartarIntervalo = true;
     }
@@ -8247,7 +8285,8 @@
       const crudo = ultimoT === null ? 0 : ahora - ultimoT;
       const dt = Math.min(0.05, Math.max(0, crudo / 1000));
       ultimoT = ahora;
-      if (bajarYa) { bajarYa = false; bajarEnCaliente(); }   // solo visual: fuera de prueba, ventana muy lenta
+      if (!remateHecho) avanzarRemate(Math.min(0.25, crudo / 1000));   // remate de la victoria: solo visual
+      if (bajarYa) { bajarYa = false; bajarEnCaliente(ahora); }   // solo visual: fuera de prueba, ventana muy lenta
       if (!pausado && !terminado && !modoPaso) avanzar(dt);
       actualizarCamara();
       if (matPuntos) matPuntos.uniforms.uT.value = tiempo;   // tiempo de simulación: capturas deterministas
@@ -8274,10 +8313,10 @@
         // antes era cada 100 ms; con SwiftShader cada pintado de FOTO cuesta 300-400 ms de GPU, la GPU quedaba al 100 %
         // mientras el bot avanzaba y el recorrido de la prueba 4 no terminaba (14 min sin acabar, frente a 95 s ahora). Solo
         // cambia la cadencia de la imagen en prueba: la lógica, las comprobaciones y el aspecto para el jugador no cambian.
-        if (prueba) toca = clave !== clavePintada && !vallaPintado && ahora - ultimoPintado >= 1000;
+        if (prueba) toca = (clave !== clavePintada || !remateHecho) && !vallaPintado && ahora - ultimoPintado >= 1000;
         else {
           // En pausa o al terminar, la imagen se congela al acabar el fundido (b5), una vez medida la calidad (2 ventanas).
-          const quieto = (pausado || terminado) && clave === clavePintada && foto.pausaLista() && ventanasCerradas >= 2;
+          const quieto = remateHecho && (pausado || terminado) && clave === clavePintada && foto.pausaLista() && ventanasCerradas >= 2;
           if (quieto) descartarIntervalo = true;
           toca = !vallaPintado && !quieto;
         }
